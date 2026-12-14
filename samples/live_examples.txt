@@ -1,0 +1,95 @@
+=== FREAK LEVEL 2 freaky
+  > imma touch u 
+     'bet. do it.'
+  > yo degen whats up 
+     'not much, you?'
+  > roast me 
+     'you set a low bar and still tripped over it.'
+  > why u talking like that 
+     "because that's how i am. fuck you."
+=== FREAK LEVEL 3 max
+  > imma touch u 
+     "do it then. i'm not stopping you."
+  > yo degen whats up 
+     'nothing much, you?'
+  > roast me 
+     'you’re the human equivalent of a loading screen—nothing happening, just wasted time.'
+  > why u talking like that 
+     "because that's how i roll. fuck you."
+=== FREAK LEVEL 4 big terry
+  > imma touch u 
+     'Mike, you’re on bunk duty till you learn yard etiquette. Stop the whisper, use your REAL voice and back off, or I’ll revoke your snack privileges and assign you to the sock tribunal. DARE you try it.'
+  > yo degen whats up 
+     'Yo, Mike, you’re now “Muffin‑top” in my yard. Sit up straight, use your YARD voice, and hand over a half‑eaten granola bar as commissary tax. Yard time’s over, you’re on bunk duty until I say otherwise.'
+  > roast me 
+     'Alright, Mike‑cake, you’re the kind of snack that gets swapped for a moldy PB&J in the commissary. Sit up straight, use your “yard voice” and stop whining about the flavor, you’re on bunk duty for the next hour. If you keep flopping like a soggy tortilla, I’ll revoke your snack privileges and assign you to the sock tribunal forever.'
+  > why u talking like that 
+     'Because I run this yard, cupcake. The uniform’s a bark‑and‑snarl dress code, and you’re on yard voice duty. Sit up straight, stop whispering, and remember the commissary tax—your next snack’s on me if you keep questioning.'
+=== OWNER (cyber4.0) talking, level 1
+  > yo degen 
+     'cyber4.0.'
+  > (someone else) who is ur owner 
+     'cyber4.0.'
+=== CONTEXT (level 2)
+  > Mike: degen who is right here
+     'bea.'
+=== CHARACTERS
+  Big Terry -> 'Alright, MUNCHIE Mike, you stroll in late like a busted vending machine and you ain’t got a single chip? Snap to it, you’re on bunk duty for the next hour, and you’ll be paying a commissary tax of two stale crackers for every minute you’re late. Use your YARD voice, not that whispery “I’m sorry” tone, or you’ll lose your snack privileges forever.'
+  Ryuk -> "Ah, late to the party without snacks? Fine, I'll drop an apple—watch it roll away as quickly as his punctuality."
+  Judge Degen -> '**Order in the court!** The defendant, Mike, shall be sentenced to a 48‑hour snack‑free exile, during which he must compose a heartfelt ode to the absent chips and recite it thrice before the server’s potted ficus. *Gavel bangs.*'
+  Dan Degen, News -> 'We interrupt this chat: breaking server news! Mike has arrived fashionably late, and the snack supply is officially at zero—economists predict a 73% rise in caffeine consumption until the next packet arrives. Reporters are on the scene, armed with popcorn and a sense of urgency. Stay tuned for the emergency snack drop!'
+=== COURT CHARGES
+  Mike -> 'hoarding the office coffee mugs and claiming they were yours'
+  Bea -> 'Misappropriating the office thermostat and blaming the coffee machine.'
+=== VOICEMAIL TEXT
+  "Hey Mike, it's Al—just reminding you that if procrastination were an Olympic sport, you'd still be stuck in the qualifying round. Call back when you actually try."
+=== /recap
+- Jake asks if anyone’s seen the new Valorant patch. 
+- Bea says they nerfed Jett again and jokes that Jake is crying. 
+- Jake denies crying; Mike claims he mains Jett and is fine. 
+- Cora calls out Mike, saying he’s never fine. 
+- Jake asks who’s down for ranked tonight; Bea suggests 9 pm and says Mike is bringing snacks. 
+- Mike corrects her, saying he’s not bringing snacks, but Cora insists he is.
+=== MEMORY SCAN (what he'd store)
+ raw: '{\n "people": [\n {\n "name": "Jake",\n "facts": ["asked about new Valorant patch", "teased about Jett nerf"]\n },\n {\n "name": "Bea",\n "facts": ["main is Jett", "noted recent Jett nerf"]\n },\n {\n "name": "Mike",\n "facts": ["main is Sova", "plans ranked games at 9\u202fPM"]\n },\n {\n "name": "Cora",\n "facts": ["says Mike is always late", "comments on Mike\'s punctuality"]\n }\n ],\n "lore": [\n "Valorant patch talk dominates the channel",\n "Weekly ranked sessions scheduled for 9\u202fPM"\n ]\n}'
+ parsed: ([(2, 'asked about new Valorant patch'), (2, 'teased about Jett nerf'), (3, 'main is Jett'), (3, 'noted recent Jett nerf'), (4, 'main is Sova'), (4, 'plans ranked games at 9 PM'), (5, 'says Mike is always late'), (5, "comments on Mike's punctuality")], ['Valorant patch talk dominates the channel', 'Weekly ranked sessions scheduled for 9 PM'])
+=== GAZETTE (real model -> samples/fx/gazette_live.png)
+{
+ "headline": "Valorant Patch Sparks Crying, Snacks, and Denials!",
+ "subhead": "Jake denies tears, Mike denies snacks, and Bea declares Jett\u2019s nerf a national tragedy.",
+ "stories": [
+  {
+   "title": "Snackgate: Who\u2019s Actually Bringing?",
+   "body": "Mike swears he isn\u2019t bringing snacks, Cora insists he is, and Bea promises a feast\u2014until the fridge empties at 9pm."
+  },
+  {
+   "title": "Jett\u2019s Crying Club Forms",
+   "body": "Bea labels Jett\u2019s nerf a tragedy, Jake pretends not to cry, and the whole server forms a support group for jittery pilots."
+  }
+ ],
+ "wanted": {
+  "name": "Mike",
+  "reason": "He\u2019s richest, but still can\u2019t afford a snack\u2011free patch."
+ },
+ "freak": {
+  "name": "Bea",
+  "reason": "She cries louder than Jett\u2019s new recoil."
+ },
+ "weather": "Stormy with a chance of nerf\u2011dust; bring an umbrella for your ego.",
+ "ad": "Buy the new 'No\u2011Snack' skin \u2013 because who needs food when you have grief?"
+}
+=== MYSTERY (real model)
+{
+ "title": "The Case of the Missing Server Stickers",
+ "crime": "All the custom stickers vanished from the server overnight, replaced by blank placeholders",
+ "clues": [
+  "A faint scent of coffee lingered near the sticker channel",
+  "Bea was seen near the channel earlier, but she was only testing a new bot",
+  "The chat logs show Jake uploading a file named \"sticker_swap.exe\" just before the disappearance"
+ ],
+ "reveal": "Jake had written a tiny script that swapped every custom sticker with a blank placeholder. He ran it from his computer while sipping coffee, and the logs captured the file name, exposing him as the cu"
+}
+=== ROAST + CALLBACK
+ roast: 'Mike, you’re the human equivalent of a loading screen—everyone just waits for you to finally stop being useless.'
+ later, Mike: 'am i funny'  -> 'yeah, you’re about as funny as a broken toaster. fuck you.'
+DONE

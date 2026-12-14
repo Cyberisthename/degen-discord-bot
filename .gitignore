@@ -1,0 +1,37 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Secrets / local config (never commit real values)
+.env
+.env.*
+!.env.example
+
+# Local data and logs (SQLite databases hold server data)
+data/
+logs/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite*
+
+# Keys and credentials
+keys/
+*.pem
+*.key
+*.p12
+*.pfx
+.fadehost_sftp_pw
+
+# Deploy credentials / DB snapshots / archives
+deploy/sftp/
+deploy/data-snapshot/
+deploy/fh_login.log
+*.zip
+
+# Backups
+*backup*/

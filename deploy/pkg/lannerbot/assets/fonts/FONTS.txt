@@ -1,0 +1,4 @@
+Bundled fonts (free licences):
+Anton, Bebas Neue, Oswald, Playfair Display, Pacifico: SIL Open Font License 1.1 (Google Fonts).
+Special Elite: Apache License 2.0 (Google Fonts).
+DejaVu Sans: Bitstream Vera / DejaVu free licence.

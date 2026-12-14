@@ -1,0 +1,123 @@
+"""Degen's long-term memory commands: /memory view|lore|forget|wipe|addlore and /remember."""
+import discord
+from discord import app_commands
+
+from .. import memory as mem
+from ..util import BaseCog, embed, PURPLE, BLUE
+
+perm = app_commands.checks.has_permissions(manage_guild=True)
+NO_PINGS = discord.AllowedMentions.none()
+
+
+def format_facts(rows):
+    return "\n".join(f"`{i + 1}.` {discord.utils.escape_mentions(r['fact'])}"
+                     + (" ✍️" if r["source"] == "manual" else " 🔥" if r["source"] == "roast" else "") for i, r in enumerate(rows))
+
+
+class Memory(BaseCog):
+    memory = app_commands.Group(name="memory", description="What Degen remembers about people here.", guild_only=True)
+
+    @memory.command(name="view", description="See what Degen remembers about you (or someone else).")
+    @app_commands.describe(user="Whose memories (default: you)")
+    async def view(self, interaction: discord.Interaction, user: discord.Member | None = None):
+        user = user or interaction.user
+        rows = self.db.mem_list(interaction.guild.id, user.id)
+        if not rows:
+            return await interaction.response.send_message(
+                f"I don't remember anything about **{user.display_name}** yet. Talk to me, or `/remember`.", ephemeral=True)
+        await interaction.response.send_message(embed=embed(
+            f"🧠 What I remember about {user.display_name}", format_facts(rows) + "\n\n✍️ = told to me on purpose, 🔥 = a roast I remember\n"
+            "Remove one with `/memory forget number:N`, or all of yours with `/memory forget`.", PURPLE),
+            allowed_mentions=NO_PINGS)
+
+    @memory.command(name="show", description="Same as view: see what Degen remembers about you (or someone else).")
+    @app_commands.describe(user="Whose memories (default: you)")
+    async def show(self, interaction: discord.Interaction, user: discord.Member | None = None):
+        await self.view.callback(self, interaction, user)
+
+    @memory.command(name="lore", description="See Degen's server-wide lore notes.")
+    async def lore(self, interaction: discord.Interaction):
+        rows = self.db.mem_list(interaction.guild.id, mem.LORE_ID)
+        if not rows:
+            return await interaction.response.send_message("No server lore yet.", ephemeral=True)
+        await interaction.response.send_message(embed=embed("📜 Server lore", format_facts(rows), BLUE), allowed_mentions=NO_PINGS)
+
+    @memory.command(name="forget", description="Forget one thing (by number) or everything Degen remembers about YOU.")
+    @app_commands.describe(number="The number from /memory show (leave empty to forget everything about you)",
+                           user="(Admins) forget things about someone else instead")
+    async def forget(self, interaction: discord.Interaction, number: app_commands.Range[int, 1, 200] | None = None,
+                     user: discord.Member | None = None):
+        g = interaction.guild.id
+        target = user or interaction.user
+        if target.id != interaction.user.id and not self._is_admin(interaction):
+            return await interaction.response.send_message(
+                "You can only make me forget your own stuff. Admins need **Manage Server** for other people.", ephemeral=True)
+        if number is None:
+            n = self.db.mem_clear(g, target.id)
+            who = "you" if target.id == interaction.user.id else target.display_name
+            return await interaction.response.send_message(
+                f"🧽 Wiped **{n}** memor{'y' if n == 1 else 'ies'} about {who}. Who are you again?" if n else "I had nothing on you anyway.",
+                ephemeral=True)
+        rows = self.db.mem_list(g, target.id)
+        if number > len(rows):
+            return await interaction.response.send_message(f"There's no #{number}. Check `/memory show`.", ephemeral=True)
+        row = rows[number - 1]
+        self.db.mem_delete(g, target.id, row["id"])
+        await interaction.response.send_message(
+            f"🧽 Forgot: *{discord.utils.escape_mentions(row['fact'])}*", ephemeral=True, allowed_mentions=NO_PINGS)
+
+    @staticmethod
+    def _is_admin(interaction):
+        perms = getattr(interaction.user, "guild_permissions", None)
+        return bool(getattr(perms, "manage_guild", False) or getattr(perms, "administrator", False))
+
+    @memory.command(name="unlore", description="(Admin) Remove one server lore note by its number.")
+    @app_commands.default_permissions(manage_guild=True)
+    @perm
+    async def unlore(self, interaction: discord.Interaction, number: app_commands.Range[int, 1, 100]):
+        rows = self.db.mem_list(interaction.guild.id, mem.LORE_ID)
+        if number > len(rows):
+            return await interaction.response.send_message(f"There's no lore #{number}.", ephemeral=True)
+        self.db.mem_delete(interaction.guild.id, mem.LORE_ID, rows[number - 1]["id"])
+        await interaction.response.send_message("📜 Removed that lore note.", ephemeral=True)
+
+    @memory.command(name="wipe", description="(Admin) Wipe one person's memories, or everyone's + server lore.")
+    @app_commands.describe(user="Leave empty to wipe EVERYTHING in this server", confirm="Type YES to confirm a full wipe")
+    @app_commands.default_permissions(manage_guild=True)
+    @perm
+    async def wipe(self, interaction: discord.Interaction, user: discord.Member | None = None, confirm: str = ""):
+        g = interaction.guild.id
+        if user is not None:
+            n = self.db.mem_clear(g, user.id)
+            return await interaction.response.send_message(f"Wiped **{n}** memories about {user.display_name}.", ephemeral=True)
+        if confirm.strip().upper() != "YES":
+            return await interaction.response.send_message(
+                "That wipes **everything** I know in this server. Run it again with `confirm: YES`.", ephemeral=True)
+        n = self.db.mem_clear(g)
+        await interaction.response.send_message(f"💥 Wiped all **{n}** memories (users + lore) for this server.", ephemeral=True)
+
+    @memory.command(name="addlore", description="(Admin) Add a server-wide lore note Degen will know.")
+    @app_commands.default_permissions(manage_guild=True)
+    @perm
+    async def addlore(self, interaction: discord.Interaction, fact: app_commands.Range[str, 4, 140]):
+        clean = mem.sanitize_fact(fact)
+        if not clean:
+            return await interaction.response.send_message("Can't store that (slurs/sexual stuff/private info aren't allowed).", ephemeral=True)
+        added = self.db.mem_add(interaction.guild.id, mem.LORE_ID, clean, "manual", mem.LORE_CAP)
+        await interaction.response.send_message("📜 Added to server lore." if added else "I already know that one.", ephemeral=True)
+
+    @app_commands.command(name="remember", description="Tell Degen something to remember about you.")
+    @app_commands.describe(fact="e.g. 'main is Jett' or 'calls his dog Gamble'")
+    async def remember(self, interaction: discord.Interaction, fact: app_commands.Range[str, 4, 140]):
+        clean = mem.sanitize_fact(fact)
+        if not clean:
+            return await interaction.response.send_message(
+                "Can't store that. No slurs, sexual stuff, or private info (addresses, phone numbers, real names).", ephemeral=True)
+        added = self.db.mem_add(interaction.guild.id, interaction.user.id, clean, "manual", mem.USER_CAP)
+        if not added:
+            return await interaction.response.send_message("I already know that. Keep up.", ephemeral=True)
+        await interaction.response.send_message(f"🧠 Noted: *{discord.utils.escape_mentions(clean)}*", ephemeral=True)
+
+
+async def setup(bot):
+    await bot.add_cog(Memory(bot))
