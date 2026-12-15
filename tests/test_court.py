@@ -77,7 +77,7 @@ def test_charge_is_cleaned_and_capped():
     assert st.clean_charge("") == "" and st.clean_charge(None) == ""
     long = st.clean_charge("word " * 80)
     assert len(long) <= st.CHARGE_MAX + 1 and long.endswith("…")
-    assert st.clean_charge("check https://evil.example/x") == ""      # links/private stuff fall back to an auto charge
+    assert st.clean_charge("check 407-555-1234 or me@evil.example") == ""      # phones/emails/private stuff fall back to an auto charge
 
 
 def test_plain_english_charge_extraction():

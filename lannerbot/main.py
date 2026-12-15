@@ -16,8 +16,14 @@ EXTENSIONS = ["lannerbot.cogs.economy", "lannerbot.cogs.casino", "lannerbot.cogs
               "lannerbot.cogs.fun", "lannerbot.cogs.ai", "lannerbot.cogs.admin",
               "lannerbot.cogs.grind", "lannerbot.cogs.life", "lannerbot.cogs.arcade", "lannerbot.cogs.party",
               "lannerbot.cogs.aifun", "lannerbot.cogs.memory", "lannerbot.cogs.jarvis",
-              "lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage"]
-OPTIONAL_EXTENSIONS = {"lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage"}
+              "lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage",
+              # JARVIS personality suite: AI personality/reactions/lore, Degen Court 2.0, scenarios, Degen News Network, meme engine
+              "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",
+              "lannerbot.cogs.news", "lannerbot.cogs.memegen"]
+# optional: if one of these fails to load, the rest of the bot still starts (logged as an error)
+OPTIONAL_EXTENSIONS = {"lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage",
+                       "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",
+                       "lannerbot.cogs.news", "lannerbot.cogs.memegen"}
 log = logging.getLogger("lannerbot")
 
 

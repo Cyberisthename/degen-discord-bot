@@ -52,7 +52,7 @@ def test_budget_caps_count_length_and_total_and_keeps_newest():
     assert all(len(l) <= chatctx.PER_MSG + 40 for l in lines)
     assert len(out) < chatctx.TOTAL_CHARS + 900
     assert "msg40 " in out and "msg1 " not in out         # oldest dropped first
-    assert chatctx.MAX_MSGS == 20 and chatctx.FETCH >= chatctx.MAX_MSGS
+    assert chatctx.MAX_MSGS == 30 and chatctx.FETCH >= chatctx.MAX_MSGS
 
 
 def test_pings_are_neutralised():
@@ -92,15 +92,15 @@ async def test_gather_context_reads_history_before_the_trigger():
 async def test_gather_context_for_a_reply_fetches_the_old_target_and_its_surroundings():
     cog = make_cog()
     old = [hm(i, f"old{i}", 2) for i in range(1, 8)]
-    recent = [hm(i, f"new{i}", 3) for i in range(500, 540)]
+    recent = [hm(i, f"new{i}", 3) for i in range(500, 640)]      # more than the fetch window, so the old target is out of it
     m = make_msg("<@999> lol", author_id=1, reply_to_bot=False)
-    m.id = 600
+    m.id = 700
     m.reference = NS(resolved=None, cached_message=None, message_id=5)
     m.channel.history = hist(old + recent)
     m.channel.fetch_message = AsyncMock(return_value=old[4])
     out = await AI.gather_context(cog, m)
     assert "old5   <- the message they are replying to" in out and "old3" in out and "old4" in out and "old6" not in out
-    assert "new539" in out
+    assert "new639" in out
 
 
 async def test_deleted_reply_target_is_ignored_but_recent_chat_still_used():
@@ -173,3 +173,93 @@ async def test_long_term_memory_block_still_added_alongside_context():
 def test_l_persona_and_freak_prompts_untouched_by_context_module():
     from lannerbot import ai as ai_client
     assert ai_client.freak_block(4, "l") == ""
+
+
+# ---------------------------------------------------------------- rolling conversation recall
+def test_default_window_and_env_override(monkeypatch):
+    import importlib
+    assert chatctx.MAX_MSGS == 30 and chatctx.TOTAL_CHARS == 6000
+    monkeypatch.setenv("DEGEN_CHAT_WINDOW", "45")
+    monkeypatch.setenv("DEGEN_CHAT_CHARS", "9000")
+    try:
+        importlib.reload(chatctx)
+        assert chatctx.MAX_MSGS == 45 and chatctx.TOTAL_CHARS == 9000 and chatctx.FETCH == 65
+        monkeypatch.setenv("DEGEN_CHAT_WINDOW", "banana")
+        monkeypatch.setenv("DEGEN_CHAT_CHARS", "999999")
+        importlib.reload(chatctx)
+        assert chatctx.MAX_MSGS == 30 and chatctx.TOTAL_CHARS == 16000      # junk -> default, huge -> clamped
+    finally:
+        monkeypatch.delenv("DEGEN_CHAT_WINDOW")
+        monkeypatch.delenv("DEGEN_CHAT_CHARS")
+        importlib.reload(chatctx)
+    assert chatctx.MAX_MSGS == 30
+
+
+def test_a_long_back_and_forth_is_all_kept_with_who_said_what():
+    recent = []
+    for i in range(1, 25):                       # 24 messages = a real conversation, not 3 turns
+        recent.append(hm(i * 2 - 1, f"question {i}", 1, "Al"))
+        recent.append(hm(i * 2, f"answer {i}", BOT, "Degen", bot=True))
+    out = chatctx.build_context(recent[-30:], BOT)
+    for i in range(10, 25):
+        assert f"Al: question {i}" in out and f"Degen (you): answer {i}" in out
+
+
+def test_opted_out_users_are_hidden_from_the_context():
+    recent = [hm(1, "my secret plan", 5, "Optout"), hm(2, "hello", 1, "Al"), hm(3, "re plan", 1, "Al")]
+    out = chatctx.build_context(recent, BOT, hidden={5})
+    assert "secret plan" not in out and "Optout" not in out and "Al: hello" in out
+    assert chatctx.scan_rows(recent, BOT, hidden={5}) == [(1, "Al", "hello"), (1, "Al", "re plan")]
+
+
+def test_earlier_exchanges_are_prepended_and_budget_still_trims_oldest():
+    earlier = [f"Al: old question {i}" for i in range(8)]
+    out = chatctx.build_context([hm(1, "now", 1, "Al")], BOT, earlier=earlier)
+    assert out.index("old question 0") < out.index("old question 7") < out.index("Al: now")
+    huge = [f"Al: {'x' * 250} #{i}" for i in range(200)]
+    out = chatctx.build_context([hm(1, "now", 1, "Al")], BOT, earlier=huge)
+    assert len(out) < chatctx.TOTAL_CHARS + 900 and "Al: now" in out
+
+
+def test_rolling_memory_buffer_trims_and_respects_optout():
+    from lannerbot.cogs.ai import Memory
+    mem = Memory(size=6, max_chars=100)
+    for i in range(4):
+        mem.add(1, "user", f"Al: q{i} " + "y" * 20, 10)
+        mem.add(1, "assistant", f"a{i} " + "z" * 20, 10)
+    h = mem.history(1)
+    assert sum(len(x["content"]) for x in h) <= 100 + 30 and h[0]["role"] == "user" and h[-1]["content"].startswith("a3")
+    mem2 = Memory(size=10)
+    mem2.add(2, "user", "Bo: hi", 11)
+    mem2.add(2, "assistant", "yo", 11)
+    mem2.add(2, "user", "Cy: hey", 12)
+    mem2.add(2, "assistant", "sup", 12)
+    assert [x["content"] for x in mem2.history(2, hidden={11})] == ["Cy: hey", "sup"]
+    assert [e[2] for e in mem2.entries(2, hidden={12})] == ["Bo: hi", "yo"]
+    assert mem2.history(2)[0]["content"] == "Bo: hi"            # old signature still works
+
+
+async def test_gather_context_adds_older_buffer_exchanges_and_hides_optouts(monkeypatch):
+    import datetime
+    cog = make_cog()
+    cog.db = MagicMock()
+    from lannerbot import featuredb
+    monkeypatch.setattr(featuredb, "opted_out_ids", lambda db, g: {5})
+    if True:
+        t0 = datetime.datetime.now(datetime.timezone.utc)
+        recent = [hm(i, f"chatter{i}", 3) for i in range(100, 120)]
+        for k, x in enumerate(recent):
+            x.created_at = t0 + datetime.timedelta(seconds=k)
+        recent.append(hm(121, "private", 5, "Optout"))
+        recent[-1].created_at = t0 + datetime.timedelta(seconds=30)
+        cog.memory.add(7, "user", "Al: what's the capital of France", 1)
+        cog.memory.add(7, "assistant", "paris, obviously", 1)
+        cog.memory.add(7, "user", "Optout: my old secret", 5)
+        for e in cog.memory.chats[7]:
+            e["ts"] = t0.timestamp() - 100       # older than the fetched log
+        m = make_msg("<@999> and Germany?", author_id=1, reply_to_bot=False)
+        m.id = 900
+        m.channel.history = hist(recent)
+        out = await AI.gather_context(cog, m)
+    assert "capital of France" in out and "Degen (you): paris, obviously" in out and "chatter119" in out
+    assert "private" not in out and "old secret" not in out

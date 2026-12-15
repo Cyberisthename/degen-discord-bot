@@ -6,6 +6,7 @@ from discord import app_commands
 
 from .. import ai as ai_client
 from .. import memory
+from .. import personality
 from ..cogs.ai import SAFE_MENTIONS
 from ..util import BaseCog, embed, fmt_duration, PURPLE, GOLD, RED, BLUE, GREEN
 
@@ -44,7 +45,8 @@ class AIFun(BaseCog):
                     ai_client.SYSTEM_AITA: "aita", ai_client.SYSTEM_DEBATE: "debate",
                     ai_client.SYSTEM_BRAINROT: "brainrot", ai_client.SYSTEM_FAKENEWS: "fakenews"}[system]
             system = ai_client.system_for(kind, persona, freak=ai_client.freak_level(self.db, g))
-        text = await ai.complete([{"role": "user", "content": prompt}], system=system + block, max_tokens=max_tokens)
+        text = await ai.complete([{"role": "user", "content": prompt}], system=system + ("" if "PERSONALITY MODE" in system else personality.mode_block(self.db, g)) + block,
+                                 max_tokens=max_tokens)
         if not text:
             await interaction.followup.send(LAG)
             return None
@@ -75,9 +77,26 @@ class AIFun(BaseCog):
         await self.run(interaction, ai_client.SYSTEM_AITA, situation, "⚖️ AITA verdict", GOLD, [], 220,
                        header=f"_{discord.utils.escape_mentions(situation[:300])}_\n\n")
 
-    @app_commands.command(description="Degen debates both sides of a topic and picks a winner (AI).")
-    async def debate(self, interaction: discord.Interaction, topic: app_commands.Range[str, 3, 200]):
+    debate = app_commands.Group(name="debate", description="AI debates: both sides, or JARVIS argues against you.", guild_only=True)
+
+    @debate.command(name="both", description="Degen debates both sides of a topic and picks a winner (AI).")
+    async def debate_both(self, interaction: discord.Interaction, topic: app_commands.Range[str, 3, 200]):
         await self.run(interaction, ai_client.SYSTEM_DEBATE, f"Topic: {topic}", f"🎤 Debate: {topic[:200]}", PURPLE, [], 320)
+
+    @debate.command(name="me", description="JARVIS takes the opposite side of YOUR opinion and argues it intelligently (AI).")
+    @app_commands.describe(opinion="What you believe, e.g. 'cereal is a soup' or 'pineapple belongs on pizza'",
+                           argument="Your opening argument (optional)")
+    async def debate_me(self, interaction: discord.Interaction, opinion: app_commands.Range[str, 3, 200],
+                        argument: app_commands.Range[str, 0, 600] = ""):
+        system = personality.base_system(self.db, interaction.guild.id, (
+            "You are in a friendly debate. Take the OPPOSITE side of the user's opinion and argue it intelligently: steelman your side, "
+            "rebut their argument point by point if they gave one, use 2-3 sharp arguments with concrete examples, one jab of humor, and end "
+            "with a pointed question that challenges them. Under 170 words. Never agree with them, but never get personal. "
+            "If the topic is a real-world sensitive issue (politics, religion, tragedies, identity), argue it respectfully and factually."),
+            "debate", interaction.user.id)
+        prompt = f"{interaction.user.display_name}'s opinion: {opinion}" + (f"\nTheir argument: {argument}" if argument else "")
+        await self.run(interaction, system, prompt, f"🥊 Debate me: {opinion[:200]}", RED, [], 380,
+                       header=f"**You:** _{discord.utils.escape_mentions(opinion[:200])}_\n**JARVIS (opposing):** ")
 
     @app_commands.command(description="Translate text into full brainrot (AI).")
     async def brainrot(self, interaction: discord.Interaction, text: app_commands.Range[str, 2, 400]):

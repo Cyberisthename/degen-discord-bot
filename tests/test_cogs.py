@@ -103,7 +103,7 @@ async def test_all_extensions_load_and_commands_registered(env):
                 "dice", "crash", "duel", "rank", "trivia", "wouldyourather", "poll", "roast", "8ball", "rate", "ship",
                 "meme", "ask", "setup revival", "setup qotd", "setup persona", "setup toggle", "setup status", "coins give", "coins take", "coins set"}
     assert expected <= names
-    assert len(EXTENSIONS) == 16
+    assert len(EXTENSIONS) == 22
 
 
 async def test_balance_daily_work(env):
@@ -514,12 +514,12 @@ async def test_meme_with_api_and_fallback(env, monkeypatch):
     async def ok(session):
         return {"title": "funny", "url": "https://i.redd.it/x.png", "link": "https://reddit.com/x"}
     monkeypatch.setattr(fun, "fetch_meme", ok)
-    i = await call(env, "meme")
+    i = await call(env, env.bot.tree.get_command("meme").get_command("random"))
     assert i.followup.send.call_args.kwargs["embed"].image.url == "https://i.redd.it/x.png"
     async def down(session):
         return None
     monkeypatch.setattr(fun, "fetch_meme", down)
-    i = await call(env, "meme")
+    i = await call(env, env.bot.tree.get_command("meme").get_command("random"))
     assert "offline edition" in sent_text(i)
     # real fetch against a dead server falls back to None, doesn't raise
     class BadSession:

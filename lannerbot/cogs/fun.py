@@ -110,23 +110,17 @@ class Fun(BaseCog):
                     "*have big terry talk*. All jokes, nobody gets punished.", inline=False)
         e.add_field(name="🕴️ Jarvis (owner/allowed only)", value="@mention me: `make a channel called memes`, `give Mike the VIP role`, "
                     "`timeout Jake 10 minutes`, `lock this channel`, `purge 20 messages`", inline=False)
-        e.add_field(name="🛠️ Utility", value="`/giveaway` `/confess` `/afk` `/remind` `/snipe` `/editsnipe` `/rank` `/ship` `/rate` `/8ball` `/meme`", inline=False)
+        e.add_field(name="🛠️ Utility", value="`/giveaway` `/confess` `/afk` `/remind` `/snipe` `/editsnipe` `/rank` `/ship` `/rate` `/8ball` `/meme random`", inline=False)
+        e.add_field(name="🤖 JARVIS", value="`/jarvis persona|roast|recap|explain|investigate|privacy` `/lore` `/debate me` `/whatif` "
+                    "`/plot_twist` `/scenario` `/npc summon` `/chaos event` `/fake_news` `/wildcard` `/news broadcast` `/memory export`", inline=False)
+        e.add_field(name="⚖️ Degen Court 2.0", value="`/court file|random|evidence|objection|jury|appeal|record|judge|docket` (joke court: nothing real happens)",
+                    inline=False)
+        e.add_field(name="🖼️ Memes", value="`/meme random|make|transform|imagine|templates`", inline=False)
         e.set_footer(text="Admins: /setup (persona, jarvis, revival, qotd, confessions, starboard, counting, toggle, status)")
         await interaction.response.send_message(embed=e)
 
-    @app_commands.command(description="Get a random meme.")
-    async def meme(self, interaction: discord.Interaction):
-        if not feature_on(self.db, interaction.guild.id, "memes"):
-            return await interaction.response.send_message("Memes are turned off here.", ephemeral=True)
-        await interaction.response.defer()
-        meme = await fetch_meme(self.http())
-        if meme:
-            e = embed(meme["title"][:250], None, GOLD)
-            e.set_image(url=meme["url"])
-            if meme["link"]:
-                e.set_footer(text="via meme-api.com")
-            return await interaction.followup.send(embed=e)
-        await interaction.followup.send(embed=embed("😂 Meme (offline edition)", random.choice(content.MEME_FALLBACK), GOLD))
+    # /meme moved to cogs/memegen.py as the /meme group (/meme random is the old command)
+
 
 async def setup(bot):
     await bot.add_cog(Fun(bot))

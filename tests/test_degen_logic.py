@@ -211,7 +211,7 @@ def test_memory_db_cap_dedupe_and_clear(tmp_path):
     ("said he'd start going to the gym", True), ("main is Jett in valorant", True),
     ("phone number is 555-123-4567", False), ("lives at 12 Oak Street", False), ("my address is somewhere", False),
     ("email is bob@example.com", False), ("check https://evil.example", False), ("real name is John Smith", False),
-    ("is a retard", False), ("says n1gga", False), ("watches porn", False), ("wants to kms", False),
+    ("is a retard", False), ("says n1gga", False), ("makes freaky maid memes", True), ("is a fucking menace", True), ("wants to kms", False),
     ("password is hunter2", False), ("123456789", False), ("ok", False), ("x" * 200, False),
 ])
 def test_sanitize_fact(fact, ok):

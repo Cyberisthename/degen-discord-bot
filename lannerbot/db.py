@@ -77,6 +77,9 @@ class DB:
             """
         )
         self.conn.commit()
+        # JARVIS suite tables (court history, lore, privacy, news...): new tables only, created if missing
+        from . import featuredb
+        featuredb.ensure(self.conn)
 
     # ---- users
     def user(self, g, u):

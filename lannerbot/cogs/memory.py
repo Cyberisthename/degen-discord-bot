@@ -106,6 +106,18 @@ class Memory(BaseCog):
         added = self.db.mem_add(interaction.guild.id, mem.LORE_ID, clean, "manual", mem.LORE_CAP)
         await interaction.response.send_message("📜 Added to server lore." if added else "I already know that one.", ephemeral=True)
 
+    @memory.command(name="export", description="Download everything Degen stores about you in this server (private file).")
+    async def export(self, interaction: discord.Interaction):
+        import io
+        import json
+        from .. import featuredb
+        data = featuredb.export_user(self.db, interaction.guild.id, interaction.user.id)
+        raw = json.dumps(data, indent=2, ensure_ascii=False, default=str).encode("utf-8")
+        await interaction.response.send_message(
+            "📦 Here's everything I store about you in this server (memories, lore you wrote, court cases, titles, news items, privacy status). "
+            "Only you can see this. Delete memories with `/memory forget`, or stop new ones with `/jarvis privacy action:optout`.",
+            file=discord.File(io.BytesIO(raw), filename=f"degen_memory_export_{interaction.user.id}.json"), ephemeral=True)
+
     @app_commands.command(name="remember", description="Tell Degen something to remember about you.")
     @app_commands.describe(fact="e.g. 'main is Jett' or 'calls his dog Gamble'")
     async def remember(self, interaction: discord.Interaction, fact: app_commands.Range[str, 4, 140]):

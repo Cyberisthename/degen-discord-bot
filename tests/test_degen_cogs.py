@@ -633,7 +633,7 @@ async def test_ai_commands_use_model_and_gate(env):
     ai = env.bot.get_cog("AI")
     ai.complete = AsyncMock(return_value="6/10, needs work\n\"are you a loan? you have my interest\"")
     for path, kw in [("rizz", {"user": env.b}), ("cook", {"a": env.a, "b": env.b}), ("story", {"prompt": "a raccoon casino"}),
-                     ("aita", {"situation": "i ate my roommates leftovers"}), ("debate", {"topic": "pineapple on pizza"}),
+                     ("aita", {"situation": "i ate my roommates leftovers"}), ("debate both", {"topic": "pineapple on pizza"}),
                      ("brainrot", {"text": "hello how are you"}), ("fakenews", {"user": env.b})]:
         ai.gate.user_last.clear()
         i = await run(env, path, **kw)

@@ -162,13 +162,13 @@ async def test_trial_blocks_a_second_case_and_uno_reverses_on_degen(monkeypatch)
 # ---------------------------------------------------------------- gazette
 def test_gazette_text_is_whitelisted_and_private_stuff_is_dropped():
     top = ["Mike", "Bea", "Jake"]
-    bad = {"headline": "Mike called 555-123-4567 again", "subhead": "see https://evil.example", "stories": [
+    bad = {"headline": "Mike called 555-123-4567 again", "subhead": "see me@evil.example", "stories": [
         {"title": "Fine title", "body": "Mike lives at 12 Oak Street and likes jett"}, {"title": "Ok", "body": "Bea likes chess"}],
         "wanted": {"name": "NotInChat", "reason": "email me at a@b.co"}, "freak": {"name": "Bea", "reason": "plays chess at 3am"},
-        "weather": "nsfw weather", "ad": "buy now"}
+        "weather": "sunny, go kill yourself", "ad": "buy now"}
     d = Stage.clean_gazette(bad, top, "Jake", [])
     blob = " ".join([d["headline"], d["subhead"], d["weather"], d["wanted"]["reason"]] + [s["title"] + s["body"] for s in d["stories"]])
-    assert "555" not in blob and "http" not in blob and "Oak Street" not in blob and "a@b.co" not in blob and "nsfw" not in blob
+    assert "555" not in blob and "evil.example" not in blob and "Oak Street" not in blob and "a@b.co" not in blob and "kill yourself" not in blob
     assert d["wanted"]["name"] == "Jake" and d["freak"] == {"name": "Bea", "reason": "plays chess at 3am"}
     assert [s["title"] for s in d["stories"]] == ["Ok"]
     empty = Stage.clean_gazette(None, top, "Mike", ["Jake"])
@@ -275,8 +275,8 @@ async def test_event_permissions_and_creation():
 # ---------------------------------------------------------------- mystery
 def test_mystery_story_is_sanitised_with_fallbacks():
     names = ["Mike", "Bea", "Jake", "Cora"]
-    s = Stage.clean_mystery({"title": "The Potato Heist", "crime": "visit https://x.example", "clues": ["a", "call 555-123-4567", "c"], "reveal": "r"}, names, 2)
-    assert s["title"] == "The Potato Heist" and "http" not in s["crime"] and s["crime"]
+    s = Stage.clean_mystery({"title": "The Potato Heist", "crime": "email x@x.example", "clues": ["a", "call 555-123-4567", "c"], "reveal": "r"}, names, 2)
+    assert s["title"] == "The Potato Heist" and "x@x" not in s["crime"] and s["crime"]
     assert len(s["clues"]) == 3 and all(s["clues"]) and "555" not in " ".join(s["clues"]) and s["reveal"] == "r"
     assert Stage.clean_mystery(None, names, 1)["clues"][2].endswith("B.")
 

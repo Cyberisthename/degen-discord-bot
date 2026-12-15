@@ -375,14 +375,15 @@ class Stage(BaseCog):
             return {}
         return {u: o for (_n, u), o in zip(picks, outs) if isinstance(o, str) and o and mem.is_clean(o)}
 
-    async def judge_ruling(self, *, defendant, prosecutor, charge, pre, during, outcome, g, n, level):
+    async def judge_ruling(self, *, defendant, prosecutor, charge, pre, during, outcome, g, n, level, history=""):
         """Judge Degen's AI ruling dict {ruling, comment, sentence} or None (caller then uses the canned in-character verdict)."""
         sysmsg = JUDGE_SYSTEM + _JUDGE_TONE.get(ai_client.clamp_freak(level), _JUDGE_TONE[1]) + " " + ai_client.FREAK_LIMITS
         jury = {"guilty": f"JURY VERDICT: GUILTY ({g} guilty to {n} not guilty). You must rule guilty.",
                 "not_guilty": f"JURY VERDICT: NOT GUILTY ({n} not guilty to {g} guilty). You must rule not_guilty.",
                 "hung": f"JURY IS HUNG ({g} guilty, {n} not guilty). You break the tie: choose guilty or not_guilty."}[outcome]
         prompt = (f"CASE: The People (prosecutor: {prosecutor}) vs {defendant}. CHARGE: {charge}\n{jury}\n"
-                  f"CHAT BEFORE THE TRIAL:\n{pre or '(nothing)'}\n\nARGUMENTS AND EVIDENCE DURING THE TRIAL:\n{during or '(nobody said anything)'}")
+                  + (f"COURT RECORDS (you remember these; reference a past verdict if it fits, never invent others):\n{history}\n" if history else "")
+                  + f"CHAT BEFORE THE TRIAL:\n{pre or '(nothing)'}\n\nARGUMENTS AND EVIDENCE DURING THE TRIAL:\n{during or '(nobody said anything)'}")
         try:
             data = await asyncio.wait_for(ai_client.complete_json(self.http(), [{"role": "user", "content": prompt}], system=sysmsg,
                                                                   max_tokens=300, timeout=20, temperature=0.8), 24)
@@ -453,7 +454,7 @@ class Stage(BaseCog):
             if outcome != "dismissed":
                 level = ai_client.freak_level_for(self.db, channel.guild.id, author.id)
                 ruling = await self.judge_ruling(defendant=name, prosecutor=pros, charge=charge, pre=pre, during=during, outcome=outcome,
-                                                 g=g, n=n, level=level)
+                                                 g=g, n=n, level=level, history=self.court_history(channel.guild.id, defendant.id))
             if outcome == "hung":
                 final = ruling["ruling"] if ruling else random.choice(("guilty", "not_guilty"))
             else:
@@ -481,6 +482,7 @@ class Stage(BaseCog):
             else:
                 votes = f"\n-# Votes: guilty {tally['guilty']} | not guilty {tally['innocent']} | guilty + big terry {tally['terry']}"
             await self.post_as(channel, "judge", f"{head}\n{body}{tail}{votes}")
+            self.record_quick_case(channel, author, defendant, charge, final, sentence if final == "guilty" else "", (ruling or {}).get("comment", ""))
             im = self.imager()
             if im is not None:
                 try:
@@ -493,6 +495,28 @@ class Stage(BaseCog):
         finally:
             self.trials.discard(channel.id)
 
+
+    def court_history(self, g, defendant_id):
+        """The Degen Court 2.0 record for this defendant (shared with /court), '' when none or unavailable."""
+        try:
+            from .. import featuredb
+            return featuredb.history_text(self.db, g, defendant_id)
+        except Exception:
+            return ""
+
+    def record_quick_case(self, channel, author, defendant, charge, final, sentence, comment):
+        """Quick /trial verdicts go into the shared court history (so Judge Degen remembers them) and the DNN wire. Never raises."""
+        try:
+            from .. import featuredb
+            g = channel.guild.id
+            cid = featuredb.case_open(self.db, g, channel.id, (author.id, author.display_name), (defendant.id, defendant.display_name),
+                                      charge, "quick")
+            verdict = {"guilty": "guilty", "not_guilty": "not_guilty"}.get(final, "mistrial")
+            featuredb.case_close(self.db, g, cid, verdict=verdict, sentence=sentence or "", comment=comment or "")
+            featuredb.judge_record(self.db, g, verdict)
+            featuredb.news_add(self.db, g, "court", f"Quick trial: {defendant.display_name} found {verdict.replace('_', ' ')} of {charge}", defendant.id)
+        except Exception as exc:
+            log.info("quick case not recorded: %r", exc)
 
     # ------------------------------------------------------------ Gazette
     async def gather_gazette(self, channel, limit=80):
@@ -520,6 +544,13 @@ class Stage(BaseCog):
             if fs:
                 facts.append(f"{nm}: " + "; ".join(fs))
         lore = [r["fact"] for r in self.db.mem_list(g, mem.LORE_ID) if mem.is_clean(r["fact"])][-2:]
+        wire = []
+        try:  # Degen News Network wire: court verdicts, chaos events, tips (last 48h)
+            from .. import featuredb
+            import time as _time
+            wire = [w["text"] for w in featuredb.news_recent(self.db, g, 4, _time.time() - 48 * 3600) if mem.is_clean(w["text"])]
+        except Exception:
+            wire = []
         richest = None
         try:
             richest = max(top, key=lambda n: self.db.balance(g, members[n].id) + self.db.bounty_total(g, members[n].id))
@@ -529,6 +560,7 @@ class Stage(BaseCog):
         prompt = ("Chatters (use these names exactly): " + ", ".join(top) + f"\nMost wanted candidate (richest): {richest}\n"
                   + ("Freak candidates (set their freak meter high): " + ", ".join(freaky) + "\n" if freaky else "")
                   + ("Known facts: " + " | ".join(facts) + "\n" if facts else "") + ("Server lore: " + "; ".join(lore) + "\n" if lore else "")
+                  + ("DNN news wire (court verdicts, events; good story material): " + " | ".join(wire) + "\n" if wire else "")
                   + "\nChat, oldest first:\n" + "\n".join(f"{n}: {t}" for _u, n, t in rows))
         data = None
         try:
@@ -593,7 +625,15 @@ class Stage(BaseCog):
         if png is None:
             return await self.send_to(channel, content=info)
         await self.post_as(channel, "anchor", f"Good morning. This just in: the Degen Gazette is out. Today's top story: {info}.")
-        return await self.send_to(channel, file=discord.File(io.BytesIO(png), filename="degen_gazette.png"))
+        sent = await self.send_to(channel, file=discord.File(io.BytesIO(png), filename="degen_gazette.png"))
+        # Degen News Network: the daily edition can also air a full AI broadcast (/news schedule on)
+        news = self.bot.get_cog("News")
+        if news is not None and self.db.get_setting(channel.guild.id, "dnn_broadcast", "0") == "1":
+            try:
+                await news.broadcast(channel)
+            except Exception as exc:
+                log.warning("dnn broadcast failed: %r", exc)
+        return sent
 
     @tasks.loop(minutes=5)
     async def gazette_loop(self):
