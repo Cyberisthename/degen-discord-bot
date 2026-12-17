@@ -128,3 +128,102 @@ async def test_channel_evidence_reads_hundreds_and_respects_optout(env):
     bad = NS(history=MagicMock(side_effect=RuntimeError("nope")))
     assert await cog.channel_evidence(bad, "pizza") == (None, 0)
 
+
+
+# ---------------------------------------------------------------- /jarvis investigate: any topic, no admin-approved list
+from lannerbot import ai as ai_client  # noqa: E402
+from lannerbot import featuredb as fdb  # noqa: E402
+from tests.test_cogs import make_interaction, sent_text  # noqa: E402
+
+
+def _inv_setup(env, monkeypatch, reply="CASE FILE: pizza. FINDINGS: Bea did it. CONCLUSION: guilty."):
+    cog = env.bot.get_cog("JarvisAI")
+    calls = []
+
+    async def fake_complete(http, messages, system=None, **kw):
+        calls.append({"prompt": messages[-1]["content"], "system": system})
+        return reply
+    monkeypatch.setattr(ai_client, "complete", fake_complete)
+    msgs = _history(300)
+
+    async def hist(limit=None, **kw):
+        for m in reversed(msgs[-(limit or len(msgs)):]):
+            yield m
+    return cog, calls, hist
+
+
+async def _investigate(env, cog, hist, topic, evidence=""):
+    i = make_interaction(env.guild, env.a)
+    i.channel.history = hist
+    await cog.investigate.callback(cog, i, topic, evidence, None)
+    return i
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic", [f"is <@{SNOW}> gay", "who ate the pizza", "why is the sky blue", "did Bea steal my fries lol"])
+async def test_investigate_any_topic_without_approved_topics(env, monkeypatch, topic):
+    cog, calls, hist = _inv_setup(env, monkeypatch)
+    assert cog.topics(env.guild.id) == []                       # nothing approved by admins
+    i = await _investigate(env, cog, hist, topic)
+    said = sent_text(i)
+    assert "server-approved" not in said and "Approved topics" not in said
+    assert "CASE FILE" in said and len(calls) == 1               # the investigation actually ran
+    assert "Topic:" in calls[0]["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_investigate_unapproved_topic_still_pulls_chat_evidence(env, monkeypatch):
+    cog, calls, hist = _inv_setup(env, monkeypatch)
+    await _investigate(env, cog, hist, "who ate the pizza")
+    assert "last pizza slice" in calls[0]["prompt"]
+
+
+@pytest.mark.asyncio
+async def test_investigate_with_some_approved_topics_ignores_the_list(env, monkeypatch):
+    cog, calls, hist = _inv_setup(env, monkeypatch)
+    env.db.set_setting(env.guild.id, "jarvis_topics", '["pizza"]')
+    try:
+        i = await _investigate(env, cog, hist, "who is the funniest person here")
+        assert "CASE FILE" in sent_text(i) and len(calls) == 1
+    finally:
+        env.db.set_setting(env.guild.id, "jarvis_topics", "[]")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("topic,evidence", [
+    ("you nigger", ""), ("loli hentai", ""), ("call me 407-555-1234", ""), ("I will kill you", ""),
+    ("who did it", "email me bob@example.com"), ("who did it", "kys"),
+])
+async def test_investigate_still_refuses_hard_line_input(env, monkeypatch, topic, evidence):
+    cog, calls, hist = _inv_setup(env, monkeypatch)
+    i = await _investigate(env, cog, hist, topic, evidence)
+    assert "hard lines" in sent_text(i) and calls == []
+
+
+@pytest.mark.asyncio
+async def test_investigate_still_drops_hard_line_model_output(env, monkeypatch):
+    cog, calls, hist = _inv_setup(env, monkeypatch, reply="CASE FILE: his number is 407-555-1234 and he is a retard")
+    i = await _investigate(env, cog, hist, "who ate the pizza")
+    said = sent_text(i)
+    assert len(calls) == 1 and "407-555-1234" not in said and "retard" not in said
+
+
+@pytest.mark.asyncio
+async def test_investigate_still_skips_opted_out_users(env, monkeypatch):
+    cog, calls, hist = _inv_setup(env, monkeypatch)
+    fdb.set_opt_out(env.db, env.guild.id, 9, True)
+    try:
+        await _investigate(env, cog, hist, "pizza")
+        ev = calls[0]["prompt"].split("Evidence pulled")[1].split("Latest chat")[0]
+        assert "last pizza slice" in ev and "HiddenGuy" not in ev and "confession" not in ev and "SomeBot" not in ev
+    finally:
+        fdb.set_opt_out(env.db, env.guild.id, 9, False)
+
+
+@pytest.mark.asyncio
+async def test_topics_command_is_non_blocking(env):
+    cog = env.bot.get_cog("JarvisAI")
+    i = make_interaction(env.guild, env.a)
+    await cog.topics_cmd.callback(cog, i, "list", "")
+    said = sent_text(i)
+    assert "any" in said.lower() and "Approved" not in said

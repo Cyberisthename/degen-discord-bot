@@ -335,18 +335,17 @@ class JarvisAI(BaseCog):
         out = await P.gen_text(self.bot, system, prompt, 300, 0.4)
         await self._send(interaction, "🧩 JARVIS explains", out, BLUE)
 
-    @jarvis.command(name="investigate", description="Investigate a server-approved topic, or evidence you submit (text or a screenshot).")
-    @app_commands.describe(topic="An approved topic (see /jarvis topics) or a short case name",
+    @jarvis.command(name="investigate", description="Investigate any topic, person, or evidence you submit (text or a screenshot).")
+    @app_commands.describe(topic="Anything to investigate: a topic, a question, or a person (ping them)",
                            evidence="Text evidence to analyze", screenshot="A screenshot to analyze")
     async def investigate(self, interaction: discord.Interaction, topic: app_commands.Range[str, 2, 100],
                           evidence: app_commands.Range[str, 0, 1500] = "", screenshot: discord.Attachment | None = None):
         g = interaction.guild.id
-        approved = self.topics(g)
-        has_evidence = bool(evidence.strip() or screenshot)
-        if not has_evidence and topic.strip().lower() not in [t.lower() for t in approved]:
-            listing = ", ".join(f"`{t}`" for t in approved) or "none yet (admins: `/jarvis topics action:add`)"
+        # Any topic is fair game (no admin-approved list needed). The 4 hard safety lines still apply to the input.
+        if not P.is_safe(topic) or (evidence.strip() and not P.is_safe(evidence)):
             return await interaction.response.send_message(
-                f"I only investigate **server-approved topics** or evidence you submit. Approved topics: {listing}", ephemeral=True)
+                "I'll investigate anything, but not that: it crosses one of my hard lines (slurs, sexual content involving minors, "
+                "private info, or real threats/self-harm).", ephemeral=True)
         if not await P.gate_or_reply(self.bot, interaction):
             return
         seen = ""
@@ -383,7 +382,7 @@ class JarvisAI(BaseCog):
         except (ValueError, TypeError):
             return []
 
-    @jarvis.command(name="topics", description="See (or, admins: add/remove) the topics JARVIS may investigate.")
+    @jarvis.command(name="topics", description="See (or, admins: add/remove) suggested investigation topics. Any topic works anyway.")
     @app_commands.describe(action="list (default), add, or remove", topic="The topic")
     @app_commands.choices(action=[app_commands.Choice(name=x, value=x) for x in ("list", "add", "remove")])
     async def topics_cmd(self, interaction: discord.Interaction, action: str = "list", topic: app_commands.Range[str, 0, 60] = ""):
@@ -400,7 +399,8 @@ class JarvisAI(BaseCog):
             elif action == "remove":
                 cur = [x for x in cur if x.lower() != t.lower()]
             self.db.set_setting(g, "jarvis_topics", json.dumps(cur))
-        await interaction.response.send_message("🗂️ Approved investigation topics: " + (", ".join(f"`{x}`" for x in cur) or "none"),
+        await interaction.response.send_message("🗂️ Suggested investigation topics: " + (", ".join(f"`{x}`" for x in cur) or "none")
+                                                + "\n(Just a list for ideas: `/jarvis investigate` works on **any** topic.)",
                                                 ephemeral=True)
 
     @jarvis.command(name="reactions", description="(Admin) Let JARVIS occasionally chime in on conversations in a channel. Off by default.")
