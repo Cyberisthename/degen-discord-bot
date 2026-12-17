@@ -298,7 +298,7 @@ def _png(color=(200, 40, 40), size=(300, 300)):
 
 def test_backend_order_defaults_and_env(monkeypatch):
     assert memegen.DEFAULT_T2I_ORDER == ("pollinations", "hfspace", "horde", "hf")
-    assert memegen.DEFAULT_I2I_ORDER == ("hfspace", "horde", "hf")
+    assert memegen.DEFAULT_I2I_ORDER == ("hfspace", "sdxlcpu", "horde", "hf")
     monkeypatch.setenv("IMG_I2I_ORDER", "horde, bogus ,HF")
     assert memegen._env_order("IMG_I2I_ORDER", memegen.DEFAULT_I2I_ORDER) == ("horde", "hf")
     monkeypatch.setenv("IMG_I2I_ORDER", "nonsense")
@@ -310,14 +310,16 @@ def test_backend_order_defaults_and_env(monkeypatch):
 async def test_transform_chain_falls_through_in_order_and_reports_trail(monkeypatch):
     calls = []
     async def space(*a, **k): calls.append("hfspace"); return None, "quota"
+    async def cpu(*a, **k): calls.append("sdxlcpu"); return None, "timeout"
     async def horde(*a, **k): calls.append("horde"); return None, "queue_long"
     async def hf(*a, **k): calls.append("hf"); return _png(), None
     monkeypatch.setattr(memegen, "hfspace_transform", space)
+    monkeypatch.setattr(memegen, "sdxlcpu_transform", cpu)
     monkeypatch.setattr(memegen, "horde_generate", horde)
     monkeypatch.setattr(memegen, "hf_transform", hf)
     data, backend, trail = await memegen.transform_chain(MagicMock(), _png(), "as a maid")
-    assert calls == ["hfspace", "horde", "hf"] and backend == "hf" and data
-    assert trail == [("hfspace", "quota"), ("horde", "queue_long")]
+    assert calls == ["hfspace", "sdxlcpu", "horde", "hf"] and backend == "hf" and data
+    assert trail == [("hfspace", "quota"), ("sdxlcpu", "timeout"), ("horde", "queue_long")]
     text = memegen.trail_text(trail)
     assert "FLUX" in text and "AI Horde" in text
 

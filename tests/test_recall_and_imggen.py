@@ -327,7 +327,7 @@ async def test_prompt_enhancer_failure_and_toggle(monkeypatch):
 
 def test_backend_defaults_and_reasons():
     assert mg.DEFAULT_T2I_ORDER[0] == "pollinations" and mg.DEFAULT_T2I_ORDER[1] == "hfspace" and mg.DEFAULT_T2I_ORDER[-1] == "hf"
-    assert mg.DEFAULT_I2I_ORDER == ("hfspace", "horde", "hf")
+    assert mg.DEFAULT_I2I_ORDER == ("hfspace", "sdxlcpu", "horde", "hf")
     assert mg.POLL_SIDE == 768 and mg.KONTEXT_STEPS == 20
     assert "45 seconds" in mg.reason_text("rate_limited") and "45 seconds" in mg.reason_text("cooldown")
 

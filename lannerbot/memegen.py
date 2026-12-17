@@ -430,6 +430,8 @@ async def hf_transform(session, image_bytes, prompt, *, token=None, route=None, 
     token = token if token is not None else hf_token()
     if not token:
         return None, "no_token"
+    if _cooling("hf402"):
+        return None, "http_402"          # credits were exhausted recently: don't waste a round trip
     route = route or os.environ.get("HF_IMG2IMG_ROUTE", "fal-ai/flux-kontext/dev")
     src = _square_png(image_bytes)
     if src is None:
@@ -442,6 +444,8 @@ async def hf_transform(session, image_bytes, prompt, *, token=None, route=None, 
         async with session.post(f"{HF_ROUTER}/{route}?_subdomain=queue", json=body, headers=headers,
                                 timeout=aiohttp.ClientTimeout(total=40)) as r:
             if r.status != 200:
+                if r.status == 402:
+                    _cool("hf402", HF_402_COOLDOWN)
                 return None, f"http_{r.status}"
             sub = await r.json(content_type=None)
         path = urlparse((sub or {}).get("response_url") or "").path
@@ -511,8 +515,9 @@ HORDE_API = "https://aihorde.net/api/v2"
 HORDE_ANON_KEY = "0000000000"          # public anonymous key
 HORDE_UA = "DegenBot/1.0 (Discord meme bot)"
 DEFAULT_T2I_ORDER = ("pollinations", "hfspace", "horde", "hf")
-DEFAULT_I2I_ORDER = ("hfspace", "horde", "hf")
-BACKEND_LABELS = {"pollinations": "Pollinations.AI", "hfspace": "FLUX on Hugging Face Spaces", "horde": "AI Horde", "hf": "Hugging Face API"}
+DEFAULT_I2I_ORDER = ("hfspace", "sdxlcpu", "horde", "hf")
+BACKEND_LABELS = {"pollinations": "Pollinations.AI", "hfspace": "FLUX on Hugging Face Spaces", "horde": "AI Horde", "hf": "Hugging Face API",
+                  "sdxlcpu": "SDXL Turbo on Hugging Face CPU"}
 _NEG = "nsfw, nude, naked, sexual, suggestive, underwear, gore, blood, text, watermark, deformed, child"
 
 
@@ -587,7 +592,7 @@ async def pollinations_imagine(session, prompt, *, timeout=60, seed=None):
         return None, "error"
 
 
-async def _space_call(session, space, payload, *, token=None, deadline=110, upload=None):
+async def _space_call(session, space, payload, *, token=None, deadline=110, upload=None, endpoint="infer", anon_fallback=True):
     """Call the first named endpoint '/infer' of a public Gradio Space with the simple HTTP API.
     upload: png bytes to upload first (becomes payload[0]). Returns (image_bytes, None) or (None, reason)."""
     token = token if token is not None else hf_token()
@@ -596,6 +601,23 @@ async def _space_call(session, space, payload, *, token=None, deadline=110, uplo
     if token:
         headers["Authorization"] = f"Bearer {token}"
     end = time.monotonic() + deadline
+    data, reason = await _space_call_once(session, host, payload, headers, end, upload, endpoint)
+    if data is None and token and anon_fallback and reason not in ("timeout", "nsfw", "bad_input"):
+        # Live test Dec 17 2026: with HF_TOKEN the Kontext Space failed instantly ("event: error / data: null",
+        # the account's free ZeroGPU quota was used up) while the SAME call without the token succeeded in ~23 s.
+        # ZeroGPU gives anonymous visitors their own per-IP quota, so retry once anonymously.
+        left = end - time.monotonic()
+        if left >= 8:
+            log.warning("hf space %s failed with HF_TOKEN (%s); retrying anonymously", space, reason)
+            data, reason2 = await _space_call_once(session, host, payload, {"User-Agent": HORDE_UA}, end, upload, endpoint)
+            if data is not None:
+                return data, None
+            reason = reason2 or reason
+    return data, reason
+
+
+async def _space_call_once(session, host, payload, headers, end, upload, endpoint="infer"):
+    deadline = max(1.0, end - time.monotonic())
     try:
         if upload is not None:
             form = aiohttp.FormData()
@@ -607,7 +629,7 @@ async def _space_call(session, space, payload, *, token=None, deadline=110, uplo
             if not isinstance(up, list) or not up:
                 return None, "failed"
             payload = [{"path": up[0], "meta": {"_type": "gradio.FileData"}}] + list(payload)
-        async with session.post(f"{host}/gradio_api/call/infer", json={"data": payload}, headers=headers,
+        async with session.post(f"{host}/gradio_api/call/{endpoint}", json={"data": payload}, headers=headers,
                                 timeout=aiohttp.ClientTimeout(total=30)) as r:
             if r.status != 200:
                 return None, f"http_{r.status}"
@@ -615,7 +637,7 @@ async def _space_call(session, space, payload, *, token=None, deadline=110, uplo
         if not ev:
             return None, "failed"
         event, result = None, None
-        async with session.get(f"{host}/gradio_api/call/infer/{ev}", headers=headers,
+        async with session.get(f"{host}/gradio_api/call/{endpoint}/{ev}", headers=headers,
                                timeout=aiohttp.ClientTimeout(total=max(5, end - time.monotonic()))) as r:
             if r.status != 200:
                 return None, f"http_{r.status}"
@@ -650,16 +672,59 @@ async def _space_call(session, space, payload, *, token=None, deadline=110, uplo
         return None, "error"
 
 
+# Per-backend cooldowns: after a failure a backend is skipped for a while so Reroll goes straight to the next working one.
+_COOLDOWN = {}
+SPACE_FAIL_COOLDOWN = 180.0     # ZeroGPU quota / errors on the FLUX Space
+CPU_FAIL_COOLDOWN = 120.0
+HF_402_COOLDOWN = 6 * 3600.0    # HF Inference free monthly credits used up
+
+
+def _cooling(name):
+    return time.monotonic() < _COOLDOWN.get(name, 0.0)
+
+
+def _cool(name, seconds):
+    _COOLDOWN[name] = time.monotonic() + seconds
+
+
+SDXL_CPU_SPACE = "Manjushri/SDXL-Turbo-Img2Img-CPU"
+SDXL_CPU_STRENGTH = 0.85   # live test Dec 17 2026: 0.85-0.9 turned the avatar into a pirate; 0.6 barely changed it
+
+
+async def sdxlcpu_transform(session, image_bytes, prompt, *, deadline=170, seed=None):
+    """Free img2img on a public CPU Hugging Face Space (SDXL Turbo, no ZeroGPU quota). Anonymous. ~30-110 s."""
+    if _cooling("sdxlcpu"):
+        return None, "cooling"
+    src = _square_png(image_bytes, 512)
+    if src is None:
+        return None, "bad_input"
+    space = os.environ.get("HF_SPACE_I2I_CPU", SDXL_CPU_SPACE)
+    # source_img, prompt, steps, seed, Strength
+    sd = int(seed if seed is not None else random.randint(1, 10**6)) % (2**31)   # int: a float seed made the CPU Space error out
+    data, reason = await _space_call(session, space, [safe_prompt(prompt, "edit"), 4, sd, SDXL_CPU_STRENGTH],
+                                     token="", deadline=deadline, upload=src, endpoint="predict", anon_fallback=False)
+    if data is None:
+        _cool("sdxlcpu", CPU_FAIL_COOLDOWN)
+        log.warning("SDXL Turbo CPU transform failed: %s", reason)
+    return data, reason
+
+
 async def hfspace_transform(session, image_bytes, prompt, *, deadline=110, seed=None):
     """Image edit with the free FLUX.1 Kontext Space (needs HF_TOKEN for the account's free GPU quota)."""
     src = _square_png(image_bytes, 768)
     if src is None:
         return None, "bad_input"
+    if _cooling("hfspace"):
+        return None, "cooling"
     space = os.environ.get("HF_SPACE_I2I", HF_SPACE_I2I_DEFAULT)
     # input_image, prompt, seed, randomize_seed, guidance_scale, steps
     rnd = seed is None
-    return await _space_call(session, space, [safe_prompt(prompt, "edit"), 0 if rnd else int(seed), rnd, 2.5, KONTEXT_STEPS],
-                             deadline=deadline, upload=src)
+    data, reason = await _space_call(session, space, [safe_prompt(prompt, "edit"), 0 if rnd else int(seed), rnd, 2.5, KONTEXT_STEPS],
+                                     deadline=deadline, upload=src)
+    if data is None:
+        _cool("hfspace", SPACE_FAIL_COOLDOWN)
+        log.warning("FLUX Kontext Space transform failed: %s", reason)
+    return data, reason
 
 
 async def hfspace_imagine(session, prompt, *, deadline=80, seed=None):
@@ -780,7 +845,7 @@ async def _run_chain(order, runners, total_timeout):
 
 def total_timeout():
     try:
-        return max(20.0, float(os.environ.get("IMG_TOTAL_TIMEOUT", "170")))
+        return max(20.0, float(os.environ.get("IMG_TOTAL_TIMEOUT", "260")))
     except ValueError:
         return 170.0
 
@@ -809,6 +874,7 @@ async def transform_chain(session, image_bytes, prompt, *, order=None, seed=None
     order = order or _env_order("IMG_I2I_ORDER", DEFAULT_I2I_ORDER)
     runners = {
         "hfspace": lambda left: hfspace_transform(session, image_bytes, prompt, deadline=min(110, left), seed=seed),
+        "sdxlcpu": lambda left: sdxlcpu_transform(session, image_bytes, prompt, deadline=min(170, left), seed=seed),
         "horde": lambda left: horde_generate(session, prompt, image_bytes=image_bytes, deadline=min(_horde_timeout(), left), seed=seed),
         "hf": lambda left: hf_transform(session, image_bytes, prompt, deadline=min(110, left)),
     }
@@ -824,6 +890,7 @@ def reason_text(reason):
             "timeout": "the AI image service took too long",
             "queue_long": "the free AI Horde queue is way too long right now",
             "cooldown": "its free tier allows one image every 45 seconds",
+            "cooling": "it failed a moment ago and is cooling down",
             "rate_limited": "its free tier allows one image every 45 seconds",
             "quota": "the free GPU quota is used up for now",
             "nsfw": "the AI's safety filter flagged the result",
