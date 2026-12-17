@@ -26,6 +26,10 @@ def sub(bot, group, name):
     return bot.tree.get_command(group).get_command(name)
 
 
+def live(bot, name):
+    return bot.tree.get_command("ai").get_command("live").get_command(name)
+
+
 async def run(env, cmd, who=None, **kw):
     i = make_interaction(env.guild, who or env.a)
     i.channel_id = 55
@@ -69,7 +73,9 @@ async def test_discord_command_limits_and_new_groups(env):
     names = {c.name for c in slash}
     assert {"cmd", "ai", "crew"} <= names
     assert {c.name for c in tree.get_command("cmd").commands} == {"create", "create_ai", "run", "edit", "delete", "list", "info", "top", "starterpack"}
-    assert {c.name for c in tree.get_command("ai").commands} == {"roastbattle", "vibe", "awards"}
+    ai_names = {c.name for c in tree.get_command("ai").commands}
+    assert {"vibe", "live", "expose", "wanted"} <= ai_names and "roastbattle" not in ai_names
+    assert {c.name for c in tree.get_command("ai").get_command("live").commands} == {"faceoff", "interrogation", "hotseat", "reunion", "roastbattle", "awards"}
     assert {c.name for c in tree.get_command("crew").commands} == {"create", "join", "invite", "leave", "info", "war", "quests"}
     assert {"Roast This", "Freaky Rewrite", "Take to Degen Court"} == {c.name for c in msgs}
     for g in ("cmd", "ai", "crew"):
@@ -354,7 +360,7 @@ def test_activity_points_are_capped(db):
 
 def test_quest_kind_mapping():
     from lannerbot.cogs.crews import quest_kind_for, parse_color, valid_emoji, clean_crew_name
-    assert quest_kind_for("slots") == "game" and quest_kind_for("ai roastbattle") == "ai" and quest_kind_for("Roast This") == "ai"
+    assert quest_kind_for("slots") == "game" and quest_kind_for("ai roastbattle") == "ai" and quest_kind_for("ai live faceoff") == "ai" and quest_kind_for("Roast This") == "ai"
     assert quest_kind_for("jarvis investigate") == "ai" and quest_kind_for("work") == "money" and quest_kind_for("court file") == "social"
     assert quest_kind_for("cmd run") == "custom" and quest_kind_for("balance") is None
     assert parse_color("gold") == 0xF1C40F and parse_color("#ff4500") == 0xFF4500 and parse_color("nah") is None
@@ -426,7 +432,7 @@ async def test_roastbattle_votes_and_finish(env, monkeypatch):
     monkeypatch.setattr(P, "gen_json", AsyncMock(return_value={
         "title": "Yard Clash", "host": "VOTE", "rounds": [{"a": "a1", "b": "b1"}, {"a": "a2", "b": "b2"}]}))
     mdb.crew_create(env.db, G, "Winners", "🏆", 1, 1)
-    i = await run(env, sub(env.bot, "ai", "roastbattle"), user1=env.a, user2=env.b, topic="chips")
+    i = await run(env, live(env.bot, "roastbattle"), user1=env.a, user2=env.b, topic="chips")
     kw = i.followup.send.call_args.kwargs
     view = kw["view"]
     assert "ROAST BATTLE" in kw["embed"].title and view.vote_a.label == "Alice"
@@ -441,10 +447,10 @@ async def test_roastbattle_votes_and_finish(env, monkeypatch):
     assert winner is env.a and mdb.crew_week_points(env.db, G, mdb.crew_of(env.db, G, 1)["id"]) == 30
     assert "WINS" in view.make_embed(final=True).fields[-1].value
     assert await view.finish() is None                                   # only once
-    i = await run(env, sub(env.bot, "ai", "roastbattle"), user1=env.a, user2=env.a)
+    i = await run(env, live(env.bot, "roastbattle"), user1=env.a, user2=env.a)
     assert "two different people" in sent_text(i)
     fdb.set_opt_out(env.db, G, 2, True)
-    i = await run(env, sub(env.bot, "ai", "roastbattle"), user1=env.a, user2=env.b)
+    i = await run(env, live(env.bot, "roastbattle"), user1=env.a, user2=env.b)
     assert "opted out" in sent_text(i)
 
 
@@ -452,7 +458,7 @@ async def test_awards_from_real_stats(env, monkeypatch):
     monkeypatch.setattr(P, "gen_json", AsyncMock(return_value={"captions": {"richest": "stacking"}, "opener": "lets go"}))
     env.db.credit(G, 1, 5000)
     env.db.record_result(G, 2, -100)
-    i = await run(env, sub(env.bot, "ai", "awards"))
+    i = await run(env, live(env.bot, "awards"))
     kw = i.followup.send.call_args.kwargs
     text = " ".join(f.name + str(f.value) for f in kw["embed"].fields)
     assert "Richest Grinder" in text and "stacking" in text and "Most Cooked" in text

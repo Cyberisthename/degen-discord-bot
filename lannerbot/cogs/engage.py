@@ -142,11 +142,35 @@ class TriviaView(OwnerView):
                 pass
 
 
+HUMAN_MARK_EVERY = 60   # seconds between persisted "a human talked here" marks per channel (keeps SQLite writes light)
+
+
+def mark_human(db, g, channel_id, now=None, cache=None):
+    """Persist that a real (non-bot) person spoke in this channel. Throttled through cache; survives restarts via kv."""
+    now = time.time() if now is None else now
+    key = (g, channel_id)
+    if cache is not None and now - cache.get(key, 0) < HUMAN_MARK_EVERY:
+        return False
+    if cache is not None:
+        cache[key] = now
+    db.kv_set(f"chanhuman:{g}:{channel_id}", now)
+    return True
+
+
+def last_human(db, g, channel_id):
+    """Last persisted human-message time in a channel (0 when unknown)."""
+    try:
+        return float(db.kv_get(f"chanhuman:{g}:{channel_id}", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class Engage(BaseCog):
     def __init__(self, bot):
         super().__init__(bot)
         self.xp_seen = {}
         self.drop_seen = {}
+        self.human_marks = {}   # (guild, channel) -> last persisted human-message time (throttles the kv write)
         self.pending = {}  # channel_id -> dict(answer, reward, expires)
         self.session = None
 
@@ -172,6 +196,7 @@ class Engage(BaseCog):
         rc = self.db.get_setting(g, "revival_channel")
         if rc and int(rc) == m.channel.id:
             self.db.kv_set(f"lastmsg:{g}", now)
+        mark_human(self.db, g, getattr(m.channel, "id", 0), now, self.human_marks)
         # pending mini-game answers
         p = self.pending.get(m.channel.id)
         if p and now < p["expires"] and m.content.strip().lower() == p["answer"].lower():
@@ -286,8 +311,11 @@ class Engage(BaseCog):
             if not ch:
                 return
             hours = float(self.db.get_setting(g, "revival_hours", "6"))
-            last = max(await self.last_human_activity(guild, ch), float(self.db.kv_get(f"lastrev:{g}", 0)))
-            if time.time() - last >= hours * 3600:
+            human = await self.last_human_activity(guild, ch)
+            last_rev = float(self.db.kv_get(f"lastrev:{g}", 0) or 0)
+            if last_rev and last_rev >= human:
+                return   # already revived this quiet stretch: stay quiet until a real person talks again (no AFK-chat spam)
+            if time.time() - human >= hours * 3600:
                 self.db.kv_set(f"lastrev:{g}", time.time())
                 await self.post_revival(ch)
 

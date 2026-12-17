@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .. import content, logic
+from .. import changelog, content, logic
 from ..util import BaseCog, embed, feature_on, GOLD, GREEN, RED, BLUE, PURPLE
 
 log = logging.getLogger("lannerbot.fun")
@@ -120,6 +120,17 @@ class Fun(BaseCog):
         await interaction.response.send_message(embed=e)
 
     # /meme moved to cogs/memegen.py as the /meme group (/meme random is the old command)
+
+    @app_commands.command(name="update", description="Everything Degen can do in the new update (tap through the sections).")
+    async def update(self, interaction: discord.Interaction):
+        view = changelog.UpdateView()
+        await interaction.response.send_message(embed=changelog.section_embed("overview"), view=view,
+                                                allowed_mentions=discord.AllowedMentions.none())
+        try:
+            view.message = await interaction.original_response()
+        except Exception:
+            view.message = None
+        return view
 
 
 async def setup(bot):

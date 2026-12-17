@@ -289,7 +289,11 @@ def embed_text(i):
 async def test_wheel_commands_are_registered_and_total_stays_under_100(env):
     names = {c.qualified_name for c in env.bot.tree.walk_commands()}
     assert {"wheel spin", "wheel odds", "wheel info", "wheel collection", "wheel setup", "make", "wanted"} <= names
-    assert 0 < len(env.bot.tree.get_commands()) <= 100
+    # Discord caps each command type separately: 100 slash, 5 user menus, 5 message menus
+    import discord as _d
+    assert 0 < len(env.bot.tree.get_commands(type=_d.AppCommandType.chat_input)) <= 100
+    assert len(env.bot.tree.get_commands(type=_d.AppCommandType.user)) <= 5
+    assert len(env.bot.tree.get_commands(type=_d.AppCommandType.message)) <= 5
     print("top-level commands:", len(env.bot.tree.get_commands()))
 
 

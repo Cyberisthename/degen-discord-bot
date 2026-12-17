@@ -180,12 +180,16 @@ class GiveawayView(discord.ui.View):
 EMOJI_REWARD = 150
 
 
+AFK_NOTICE_COOLDOWN = 120   # seconds before the same AFK notice can repeat in the same channel
+
+
 class Party(BaseCog):
     def __init__(self, bot):
         super().__init__(bot)
         self.snipes = {}
         self.edits = {}
         self.emoji_active = set()
+        self.afk_notices = {}   # (guild, channel, afk user) -> last notice time
 
     async def cog_load(self):
         self.party_ticker.start()
@@ -303,6 +307,12 @@ class Party(BaseCog):
         for u in getattr(m, "mentions", [])[:5]:
             row = self.db.afk_get(g, u.id)
             if row and u.id != m.author.id:
+                key, now = (g, getattr(m.channel, "id", 0), u.id), time.time()
+                if now - self.afk_notices.get(key, 0) < AFK_NOTICE_COOLDOWN:
+                    continue   # already told this channel recently: no back-to-back AFK spam
+                self.afk_notices[key] = now
+                if len(self.afk_notices) > 500:
+                    self.afk_notices = {k: v for k, v in self.afk_notices.items() if now - v < AFK_NOTICE_COOLDOWN}
                 try:
                     await m.reply(f"💤 **{u.display_name}** is AFK: {row['reason']} (since {fmt_duration(time.time() - row['ts'])} ago)",
                                   mention_author=False, allowed_mentions=NO_PINGS)

@@ -5,6 +5,7 @@ Missing permissions are always answered with a plain message that names the perm
 """
 from __future__ import annotations
 
+import time
 import asyncio
 import io
 import logging
@@ -173,6 +174,16 @@ def _perm(member, *names):
     perms = getattr(member, "guild_permissions", None)
     return bool(getattr(perms, "administrator", False) or any(getattr(perms, n, False) for n in names))
 
+
+
+def gazette_due(db, g, channel_id):
+    """True unless a gazette already went out and no real person has spoken in that channel since."""
+    from .engage import last_human
+    try:
+        last_ts = float(db.get_setting(g, "gazette_last_ts", 0) or 0)
+    except (TypeError, ValueError):
+        last_ts = 0.0
+    return not last_ts or last_human(db, g, channel_id) > last_ts
 
 class TrialView(discord.ui.View):
     def __init__(self, timeout=TRIAL_SECONDS):
@@ -650,7 +661,10 @@ class Stage(BaseCog):
                 ch = guild.get_channel(int(cid))
                 if ch is None or not feature_on(self.db, guild.id, "ai"):
                     continue
+                if not gazette_due(self.db, guild.id, int(cid)):
+                    continue   # nobody has talked there since the last edition: don't talk to an empty room
                 self.db.set_setting(guild.id, "gazette_last", today)
+                self.db.set_setting(guild.id, "gazette_last_ts", time.time())
                 await self.publish_gazette(ch)
             except Exception as exc:
                 log.warning("daily gazette failed: %r", exc)
