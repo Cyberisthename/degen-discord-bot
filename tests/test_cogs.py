@@ -103,7 +103,7 @@ async def test_all_extensions_load_and_commands_registered(env):
                 "dice", "crash", "duel", "rank", "trivia", "wouldyourather", "poll", "roast", "8ball", "rate", "ship",
                 "meme", "ask", "setup revival", "setup qotd", "setup persona", "setup toggle", "setup status", "coins give", "coins take", "coins set"}
     assert expected <= names
-    assert len(EXTENSIONS) == 22
+    assert len(EXTENSIONS) == 25
 
 
 async def test_balance_daily_work(env):

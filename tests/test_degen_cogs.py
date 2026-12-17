@@ -52,7 +52,10 @@ def test_command_surface(env):
            "setup confessions", "setup starboard", "setup counting", "setup persona"}
     assert new <= names, new - names
     assert len(new) >= 55
-    assert len(env.bot.tree.get_commands()) < 100  # Discord global limit
+    # Discord limits are per type: 100 top-level slash commands, 5 user and 5 message context menus
+    assert len(env.bot.tree.get_commands(type=discord.AppCommandType.chat_input)) <= 100
+    assert len(env.bot.tree.get_commands(type=discord.AppCommandType.user)) <= 5
+    assert len(env.bot.tree.get_commands(type=discord.AppCommandType.message)) <= 5
     for c in env.bot.tree.walk_commands():
         assert len(c.description) <= 100, c.qualified_name
 

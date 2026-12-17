@@ -19,11 +19,14 @@ EXTENSIONS = ["lannerbot.cogs.economy", "lannerbot.cogs.casino", "lannerbot.cogs
               "lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage",
               # JARVIS personality suite: AI personality/reactions/lore, Degen Court 2.0, scenarios, Degen News Network, meme engine
               "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",
-              "lannerbot.cogs.news", "lannerbot.cogs.memegen"]
+              "lannerbot.cogs.news", "lannerbot.cogs.memegen",
+              # Mega Update: Custom Commands 2.0 (/cmd + !triggers), AI upgrades (/ai + right-click actions), Crews & Crew Wars (/crew)
+              "lannerbot.cogs.customcmds", "lannerbot.cogs.ai_upgrade", "lannerbot.cogs.crews"]
 # optional: if one of these fails to load, the rest of the bot still starts (logged as an error)
 OPTIONAL_EXTENSIONS = {"lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage",
                        "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",
-                       "lannerbot.cogs.news", "lannerbot.cogs.memegen"}
+                       "lannerbot.cogs.news", "lannerbot.cogs.memegen",
+                       "lannerbot.cogs.customcmds", "lannerbot.cogs.ai_upgrade", "lannerbot.cogs.crews"}
 log = logging.getLogger("lannerbot")
 
 

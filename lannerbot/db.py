@@ -80,6 +80,9 @@ class DB:
         # JARVIS suite tables (court history, lore, privacy, news...): new tables only, created if missing
         from . import featuredb
         featuredb.ensure(self.conn)
+        # Mega Update tables (custom commands, crews, crew wars, daily quests): new tables only, created if missing
+        from . import megadb
+        megadb.ensure(self.conn)
 
     # ---- users
     def user(self, g, u):

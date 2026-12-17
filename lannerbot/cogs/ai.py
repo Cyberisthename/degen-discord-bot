@@ -24,6 +24,13 @@ from ..util import BaseCog, feature_on, fmt_duration, GOLD, embed
 log = logging.getLogger("lannerbot.cog.ai")
 
 SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
+FREAK_SET_LINES = {
+    0: "Okay. Choir boy mode. I'll behave. Ugh.",
+    1: "Mild. A wink here, a smirk there. Classy menace.",
+    2: "Deadpool-lite unlocked. Hi, reader. 😏",
+    3: "MAXIMUM EFFORT. Full Deadpool. I'm talking to the audience now and none of you are safe.",
+    4: "BIG TERRY IS IN THE YARD. Sit down, sweetcheeks. Inside voice.",
+}
 USER_COOLDOWN = 3
 GUILD_MAX = 14
 GUILD_WINDOW = 60
@@ -416,7 +423,7 @@ class AI(BaseCog):
         await interaction.followup.send(text, allowed_mentions=SAFE_MENTIONS)
 
     # ---- freak meter: /freak show, /freak set
-    freak = app_commands.Group(name="freak", description="Degen's freak meter: how crude and freaky his banter gets.",
+    freak = app_commands.Group(name="freak", description="Degen's freak meter: Deadpool / Big Terry menace energy, from 0 (off) to 4 (big terry).",
                                guild_only=True)
 
     async def can_set_freak(self, interaction):
@@ -443,14 +450,15 @@ class AI(BaseCog):
             f"Freak meter: **{lvl} ({ai_client.FREAK_NAMES[lvl]})**\n{scale}\n"
             + (f"When I talk to you it's **{mine} ({ai_client.FREAK_NAMES[mine]})** (your own `/freak me` pick).\n" if mine != lvl else "")
             + "Admins change the server level with `freak set`; anyone can set their own with `freak me`. "
+            "Freaky here means Deadpool / Big Terry swagger (cocky, shameless, fourth-wall-breaking), not random weirdness. "
             "Crude meme banter only, at every level.", ephemeral=True)
 
     @freak.command(name="me", description="Set YOUR own freak level for when Degen talks to you.")
     @app_commands.describe(level="0 off ... 4 big terry, or follow the server")
     @app_commands.choices(level=[
         app_commands.Choice(name="follow the server", value=-1), app_commands.Choice(name="0 - off", value=0),
-        app_commands.Choice(name="1 - mild", value=1), app_commands.Choice(name="2 - freaky", value=2),
-        app_commands.Choice(name="3 - max", value=3), app_commands.Choice(name="4 - big terry (unhinged)", value=4),
+        app_commands.Choice(name="1 - mild (a cocky wink)", value=1), app_commands.Choice(name="2 - freaky (Deadpool-lite)", value=2),
+        app_commands.Choice(name="3 - max (full Deadpool)", value=3), app_commands.Choice(name="4 - big terry (yard boss menace)", value=4),
     ])
     async def freak_me(self, interaction: discord.Interaction, level: int):
         g, u = interaction.guild.id, interaction.user.id
@@ -469,11 +477,11 @@ class AI(BaseCog):
             f"Saved: when I talk to **you** the freak meter is **{lvl} ({ai_client.FREAK_NAMES[lvl]})**.{note}", ephemeral=True)
 
     @freak.command(name="set", description="Turn Degen's freak meter up or down (admins only).")
-    @app_commands.describe(level="0 off, 1 mild (default), 2 freaky, 3 max, 4 big terry (unhinged)")
+    @app_commands.describe(level="0 off, 1 mild (default), 2 freaky (Deadpool-lite), 3 max (full Deadpool), 4 big terry (yard boss)")
     @app_commands.choices(level=[
         app_commands.Choice(name="0 - off", value=0), app_commands.Choice(name="1 - mild (default)", value=1),
-        app_commands.Choice(name="2 - freaky", value=2), app_commands.Choice(name="3 - max", value=3),
-        app_commands.Choice(name="4 - big terry (unhinged)", value=4),
+        app_commands.Choice(name="2 - freaky (Deadpool-lite)", value=2), app_commands.Choice(name="3 - max (full Deadpool)", value=3),
+        app_commands.Choice(name="4 - big terry (yard boss menace)", value=4),
     ])
     async def freak_set(self, interaction: discord.Interaction, level: int):
         if not await self.can_set_freak(interaction):
@@ -481,7 +489,7 @@ class AI(BaseCog):
                                                            ephemeral=True)
         lvl = ai_client.clamp_freak(level)
         self.db.set_setting(interaction.guild.id, "freak", str(lvl))
-        await interaction.response.send_message(f"Freak meter set to **{lvl} ({ai_client.FREAK_NAMES[lvl]})**.")
+        await interaction.response.send_message(f"Freak meter set to **{lvl} ({ai_client.FREAK_NAMES[lvl]})**. {FREAK_SET_LINES.get(lvl, '')}".rstrip())
 
     # ---- /recap: what did I miss
     @app_commands.command(description="Degen recaps the recent chat in this channel.")

@@ -77,9 +77,15 @@ def mode_block(db, g):
     if g is None:
         return ""
     try:
-        return mode_prompt(get_mode(db, g))
+        out = mode_prompt(get_mode(db, g))
     except Exception:
-        return ""
+        out = ""
+    try:
+        from . import vibe as _vibe     # /ai vibe preset rides along with the mode everywhere the mode goes
+        out += _vibe.vibe_block(db, g)
+    except Exception:
+        pass
+    return out
 
 
 def mode_label(mode):
@@ -120,7 +126,8 @@ def base_system(db, g, role_prompt, kind="fun", user_id=None):
         else "L, the calm genius detective persona of this Discord bot (people also call you JARVIS)"
     level = ai_client.freak_level_for(db, g, user_id) if g is not None else 1
     tone = "" if level >= 1 else " Keep it free of innuendo."
-    return f"You are {who}. {role_prompt}{tone}{mode_block(db, g)}\n\n{SAFETY} {ai_client.FREAK_LIMITS}"
+    energy = (" " + ai_client.freak_energy(level, persona)).rstrip() if persona == ai_client.PERSONA_DEGEN else ""
+    return f"You are {who}. {role_prompt}{tone}{energy}{mode_block(db, g)}\n\n{SAFETY} {ai_client.FREAK_LIMITS}"
 
 
 async def gate_or_reply(bot, interaction, defer=True, ephemeral=False):
