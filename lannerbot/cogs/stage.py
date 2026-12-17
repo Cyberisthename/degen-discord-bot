@@ -92,9 +92,9 @@ _JUDGE_TONE = {
     1: "Tone: pompous and rude, with one tiny deadpan freaky aside at most.",
     2: "Tone: pompous, rude and openly a bit freaky; crude meme innuendo is fine.",
     3: "Tone: unhinged, shamelessly freaky meme-level crude, always funny first, never explicit.",
-    4: ("Tone: you are JUDGE BIG TERRY, the loud prison-yard boss who runs this courtroom as his yard: ALWAYS give the defendant a fresh absurd nickname (like 'Mike-pie' or 'Mr. Meatball'), tell the room to "
-        "use their yard voice, shout one word in ALL CAPS, and make the sentence an absurd made-up yard rule (like losing pudding-cup privileges). "
-        "Still quote the real evidence. Funny, never sexual."),
+    4: ("Tone: you are JUDGE BIG TERRY, loud, swearing and shamelessly suspect with Deadpool's mouth: ALWAYS give the defendant a fresh absurd snack nickname (like 'Sugar Curl' or 'Honey Bun'), "
+        "roast them with loud third-person Big Terry swagger, shout one word in ALL CAPS, and hand down a ridiculous sentence. No corny PG guard jokes (no yard rules, fees or 'inside voice'). "
+        "Still quote the real evidence. Funny, crude meme-level banter is fine, never explicit."),
 }
 
 
@@ -147,7 +147,7 @@ THEMES = {
     "movie night": ("Degen Movie Night", "Pick something terrible together and roast it live."),
     "trivia night": ("Degen Trivia Night", "Questions, arguments, and Degen doubting every answer."),
     "mystery night": ("Degen Mystery Night", "A harmless whodunit, run live in chat. Come accuse your friends."),
-    "yard night": ("Big Terry's Yard Night", "Big Terry holds court. Bring snacks (they're currency). Inside voices only."),
+    "yard night": ("Big Terry's Yard Night", "Big Terry holds court. Bring snacks. Nobody's safe."),
 }
 
 

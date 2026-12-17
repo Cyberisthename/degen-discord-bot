@@ -30,7 +30,7 @@ FREAK_SET_LINES = {
     1: "Mild. A wink here, a smirk there. Classy menace.",
     2: "Deadpool-lite unlocked. Hi, reader. 😏",
     3: "MAXIMUM EFFORT. Full Deadpool. I'm talking to the audience now and none of you are safe.",
-    4: "BIG TERRY IS IN THE YARD. Sit down, sweetcheeks. Inside voice.",
+    4: "BIG TERRY IS IN THE BUILDING. Sit the fuck down, Cinnamon Roll. THIS AIN'T A FAMILY REUNION.",
 }
 USER_COOLDOWN = 3
 GUILD_MAX = 14

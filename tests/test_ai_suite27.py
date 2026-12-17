@@ -400,15 +400,38 @@ def test_gazette_skips_empty_room(env):
 # ---------------------------------------------------------------- Big Terry cadence
 def test_big_terry_cadence_and_hard_lines():
     b4 = ai_client.freak_block(4)
-    for must in ("third person", "THIS AIN'T A FAMILY REUNION", "Sugar Curl", "wordplay", "never sexual about anyone"):
+    for must in ("third-person", "THIS AIN'T A FAMILY REUNION", "Sugar Curl", "wordplay", "no explicit porn/graphic sexual content"):
         assert must in b4
-    assert "Sugar Curl" in ai_client.freak_energy(4) and "never sexual" in ai_client.freak_energy(4)
+    assert "Sugar Curl" in ai_client.freak_energy(4) and "no explicit porn" in ai_client.freak_energy(4)
     for must in ("explicit sexual", "minors", "slurs", "real threats"):
         assert must in b4
     v = V.VIBES["bigterry"][2]
-    assert "third" in v and "Never sexual" in v and "minors" in v
+    assert "third" in v and "no explicit porn" in v and "minors" in v and "Never sexual" not in v
     terry = [x for x in cc.STARTER_PACK if x[0] == "terry"][0][3]
-    assert "third person" in terry and "Never sexual" in terry and cc.body_problem(terry) is None
+    assert "third person" in terry and "no explicit or graphic content" in terry and "Never sexual" not in terry and cc.body_problem(terry) is None
+    for txt in (b4, ai_client.freak_energy(4), v, terry):
+        low = txt.lower()
+        assert "no corny" in low
+        for corny in ("fake yard rules", "yard tax,", "don't do refunds", "demoted to"):
+            assert corny not in low
+
+
+def test_big_terry_prompts_allow_crude_meme_banter():
+    for txt in (ai_client.freak_block(4), V.VIBES["bigterry"][2]):
+        assert "ima take ur butt' are totally fine" in txt and "swear" in txt.lower()
+
+
+# ---------------------------------------------------------------- fake coin rewards in AI replies
+def test_ai_replies_never_carry_fake_coin_rewards():
+    assert ai_client.sanitize("yo, what's the update? 🪙+50") == "yo, what's the update?"
+    for raw in ("sup 🪙 +50", "gg +50 🪙", "here you go (+50 coins)", "enjoy (🪙+50)", "nice, +25 coins", "bet 🪙-10"):
+        out = ai_client.sanitize(raw) or ""
+        assert "🪙" not in out and "coin" not in out, (raw, out)
+    assert ai_client.sanitize("🪙+50") is None
+    assert ai_client.sanitize("take 100 coins if you want") == "take 100 coins if you want"
+    assert ai_client.sanitize("score was 3-1") == "score was 3-1"
+    for sysp in (ai_client.SYSTEM_CHAT, ai_client.SYSTEM_L_CHAT):
+        assert "NEVER pretend to give, award" in sysp
 
 
 # ---------------------------------------------------------------- /update changelog

@@ -388,7 +388,7 @@ def test_level_four_is_big_terry_with_hard_limits():
     assert ai_client.clamp_freak(4) == 4 and ai_client.clamp_freak(5) == 4 and ai_client.clamp_freak("x") == 1
     b = ai_client.freak_block(4)
     low = b.lower()
-    for must in ("prison-yard", "pet names", "inside voice", "escalate", "never copy lines", "sexual violence", "underage",
+    for must in ("third-person", "snack nicknames", "fold your ass like a lawn chair", "no corny pg", "escalate", "never copy lines", "sexual violence", "underage",
                  "explicit sexual", "minors", "slurs", "real threats", "meme-level"):
         assert must in low
     assert ai_client.freak_block(4, "l") == ""                  # L persona untouched

@@ -16,17 +16,26 @@ from .. import ai as ai_client
 from .. import content
 from .. import memory as mem
 from .. import chatctx
+from .. import recall
 from .. import owner as owner_mod
+from .. import personality
 import asyncio
 from ..util import BaseCog, feature_on, fmt_duration, GOLD, embed
 
 log = logging.getLogger("lannerbot.cog.ai")
 
 SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
+FREAK_SET_LINES = {
+    0: "Okay. Choir boy mode. I'll behave. Ugh.",
+    1: "Mild. A wink here, a smirk there. Classy menace.",
+    2: "Deadpool-lite unlocked. Hi, reader. 😏",
+    3: "MAXIMUM EFFORT. Full Deadpool. I'm talking to the audience now and none of you are safe.",
+    4: "BIG TERRY IS IN THE BUILDING. Sit the fuck down, Cinnamon Roll. THIS AIN'T A FAMILY REUNION.",
+}
 USER_COOLDOWN = 3
 GUILD_MAX = 14
 GUILD_WINDOW = 60
-MEMORY = 10
+MEMORY = chatctx.MAX_MSGS      # short-term in-process fallback window (messages), same env var as the channel log: DEGEN_CHAT_WINDOW
 
 
 class RateGate:
@@ -58,17 +67,48 @@ class RateGate:
 
 
 class Memory:
-    def __init__(self, size=MEMORY):
+    """Rolling per-channel conversation buffer (who said what, Degen's replies included). It feeds the chat model directly when the
+    channel log can't be read, and also supplies the older part of a long back-and-forth that has scrolled out of the fetched log.
+    Trimmed to a message count (MEMORY) and a character budget, oldest first."""
+
+    def __init__(self, size=MEMORY, max_chars=None):
         self.size = size
+        self.max_chars = max_chars or chatctx.TOTAL_CHARS
         self.chats = defaultdict(lambda: deque(maxlen=self.size))
 
-    def history(self, channel_id):
-        return list(self.chats[channel_id])
+    def history(self, channel_id, hidden=()):
+        """[{"role","content"}] oldest first, within the char budget. Messages by users in 'hidden' (opted out) are left out
+        together with Degen's reply to them."""
+        out, skip_reply = [], False
+        for e in self.chats[channel_id]:
+            if e["role"] == "assistant":
+                if skip_reply:
+                    skip_reply = False
+                    continue
+            else:
+                skip_reply = e.get("uid") in hidden
+                if skip_reply:
+                    continue
+            out.append({"role": e["role"], "content": e["content"]})
+        kept, used = [], 0
+        for e in reversed(out):                       # newest first, so trimming drops the oldest
+            used += len(e["content"])
+            if used > self.max_chars and kept:
+                break
+            kept.append(e)
+        kept.reverse()
+        while kept and kept[0]["role"] == "assistant":   # a transcript should start with a person
+            kept.pop(0)
+        return kept
 
-    def add(self, channel_id, role, content_text):
+    def entries(self, channel_id, hidden=()):
+        """[(ts, uid, text, role)] raw entries for the cog's older-conversation block."""
+        return [(e["ts"], e.get("uid"), e["content"], e["role"]) for e in self.chats[channel_id] if e.get("uid") not in hidden]
+
+    def add(self, channel_id, role, content_text, uid=None):
         text = (content_text or "").strip()
         if text:
-            self.chats[channel_id].append({"role": role, "content": text})
+            self.chats[channel_id].append({"role": role, "content": text, "uid": uid, "ts": time.time()})
 
     def clear(self, channel_id):
         self.chats.pop(channel_id, None)
@@ -148,10 +188,40 @@ class AI(BaseCog):
             return ai_client.FREAK_DEFAULT
         return ai_client.freak_level_for(self.db, guild_id, user_id)
 
+    def hidden_ids(self, guild_id):
+        """Users who opted out of being remembered (/jarvis privacy): their messages never go into the model's context."""
+        if guild_id is None:
+            return set()
+        try:
+            from .. import featuredb
+            ids = featuredb.opted_out_ids(self.db, guild_id)
+            return set(ids) if isinstance(ids, (set, frozenset, list, tuple)) else set()
+        except Exception:
+            return set()
+
+    def earlier_lines(self, channel_id, recent, hidden):
+        """Older exchanges with Degen from the rolling buffer that are no longer in the fetched channel log (busy rooms)."""
+        try:
+            entries = self.memory.entries(channel_id, hidden)
+            if not entries:
+                return []
+            if recent:
+                ca = getattr(recent[0], "created_at", None)
+                if not hasattr(ca, "timestamp"):
+                    return []                     # can't tell what's already in the log: skip, avoid duplicates
+                cutoff = ca.timestamp()
+            else:
+                cutoff = float("inf")
+            return [(("Degen (you): " + t) if role == "assistant" else t) for ts, _uid, t, role in entries if ts < cutoff][-chatctx.EARLIER_MSGS:]
+        except Exception as exc:
+            log.info("earlier lines unavailable (%s)", type(exc).__name__)
+            return []
+
     async def gather_context(self, m):
         """Recent channel messages (plus the replied-to message and a bit before it) as one prompt block.
         Any failure (e.g. no Read Message History permission) returns '' so he just answers like before."""
         bot_id = self.bot.user.id
+        hidden = self.hidden_ids(getattr(getattr(m, "guild", None), "id", None))
         try:
             recent = [x async for x in m.channel.history(limit=chatctx.FETCH, before=m)]
             recent.reverse()
@@ -159,7 +229,7 @@ class AI(BaseCog):
             log.info("chat context unavailable (%s); answering without it", type(exc).__name__)
             return ""
         try:
-            rows = chatctx.scan_rows(recent + [m], bot_id, mem.SCAN_ROWS, mem.SCAN_CHARS)
+            rows = chatctx.scan_rows(recent + [m], bot_id, mem.SCAN_ROWS, mem.SCAN_CHARS, hidden)
             logs = getattr(self, "_scan_logs", None)
             if logs is None:
                 logs = self._scan_logs = {}
@@ -190,7 +260,7 @@ class AI(BaseCog):
             log.info("reply context unavailable (%s)", type(exc).__name__)
             replied, thread = None, []
         try:
-            return chatctx.build_context(recent, bot_id, replied, thread)
+            return chatctx.build_context(recent, bot_id, replied, thread, hidden, self.earlier_lines(m.channel.id, recent, hidden))
         except Exception as exc:
             log.warning("chat context build failed: %r", exc)
             return ""
@@ -198,14 +268,16 @@ class AI(BaseCog):
     async def chat_reply(self, channel_id, user_name, user_text, guild_id=None, user_id=None, others=(), context=""):
         prompt = f"{user_name}: {user_text}" if user_text else f"{user_name} just pinged you. Say yo."
         # with a channel log the model already sees the room (including Degen's own replies), so skip the short in-process history
-        messages = ([] if context else self.memory.history(channel_id)) + [{"role": "user", "content": prompt}]
+        messages = ([] if context else self.memory.history(channel_id, self.hidden_ids(guild_id))) + [{"role": "user", "content": prompt}]
         persona = self.persona_of(guild_id) if guild_id is not None else ai_client.PERSONA_DEGEN
         system = ai_client.system_for("chat", persona, freak=self.freak_of(guild_id, user_id))
+        system += personality.mode_block(self.db, guild_id)
         if guild_id is not None and user_id is not None:
             try:
                 system += mem.build_block(self.db, guild_id, user_id, user_name, others)
             except Exception as exc:  # memory must never break chat
                 log.warning("memory lookup failed: %s", type(exc).__name__)
+            system += self.recall_for(guild_id, channel_id, user_id, user_name, user_text, others)
         is_owner = bool(user_id is not None and user_id in owner_mod.owner_ids(self.db))
         system += owner_mod.prompt_block(is_owner)
         if is_owner and guild_id is not None:
@@ -222,11 +294,80 @@ class AI(BaseCog):
             system += context
         text = await self.complete(messages, system=system, max_tokens=180)
         if text:
-            self.memory.add(channel_id, "user", prompt)
-            self.memory.add(channel_id, "assistant", text)
+            self.memory.add(channel_id, "user", prompt, user_id)
+            self.memory.add(channel_id, "assistant", text, user_id)   # tagged with who it answered, so an opt-out hides both
             if guild_id is not None and user_id is not None:
                 self.note_chat(guild_id, user_id, user_name, channel_id)
         return text
+
+    # ---- hybrid recall (memories + lore + rolling chat archive, across channels and restarts)
+    def channel_ok_for(self, guild_id, user_id, channel_id=None):
+        """Only recall archived chat from channels the asker can read. Unknown guild/member: only the current channel."""
+        guild = self.bot.get_guild(guild_id) if hasattr(self.bot, "get_guild") else None
+        member = guild.get_member(user_id) if guild is not None and hasattr(guild, "get_member") else None
+        if guild is None or member is None:
+            return lambda cid: channel_id is not None and cid == channel_id
+        return recall.channel_checker(guild, member)
+
+    def recall_for(self, guild_id, channel_id, user_id, user_name, user_text, others=(), limit=6):
+        """Prompt block with the most relevant facts / lore / older chat lines for this message. '' on any problem."""
+        try:
+            ids = [user_id] + [uid for uid, _n in list(others)[:3]]
+            names = [user_name] + [n for _u, n in list(others)[:3]]
+            id_names = {user_id: user_name, **{uid: n for uid, n in list(others)[:3]}}
+            return recall.recall_block(self.db, guild_id, f"{user_text or ''} " + " ".join(n for _u, n in list(others)[:3]),
+                                       user_ids=ids, names=names, limit=limit, exclude_recent=(channel_id, chatctx.FETCH),
+                                       channel_ok=self.channel_ok_for(guild_id, user_id, channel_id), id_names=id_names)
+        except Exception as exc:
+            log.warning("recall failed: %s", type(exc).__name__)
+            return ""
+
+    def archive(self, m):
+        """Store a human message in the rolling chat archive (privacy-safe; see recall.record_message). Never raises."""
+        try:
+            g = m.guild.id
+            if not feature_on(self.db, g, "ai"):
+                return False
+            text = chatctx.clean_text(m, recall.PER_MSG)
+            created = getattr(getattr(m, "created_at", None), "timestamp", None)
+            ok = recall.record_message(self.db, g, m.channel.id, m.author.id, getattr(m.author, "display_name", "someone"), text,
+                                       created() if callable(created) else None, is_bot=bool(getattr(m.author, "bot", False)))
+            if ok:
+                self.maybe_passive_scan(g, m.channel.id)
+            return ok
+        except Exception as exc:
+            log.info("chat archive skipped: %s", type(exc).__name__)
+            return False
+
+    PASSIVE_EVERY = 40        # archived messages in a channel between background memory scans
+    PASSIVE_COOLDOWN = 600    # and at most one scan per server per this many seconds
+
+    def maybe_passive_scan(self, guild_id, channel_id, now=None):
+        """Learn facts from normal chatter too (not just when Degen is pinged): one small background scan per PASSIVE_EVERY
+        archived messages in a channel, at most once per PASSIVE_COOLDOWN per server. Returns the task or None."""
+        now = time.time() if now is None else now
+        counts = getattr(self, "_passive_counts", None)
+        if counts is None:
+            counts = self._passive_counts = defaultdict(int)
+            self._passive_last = {}
+        key = (guild_id, channel_id)
+        counts[key] += 1
+        if counts[key] % self.PASSIVE_EVERY != 0 or now - self._passive_last.get(guild_id, 0) < self.PASSIVE_COOLDOWN:
+            return None
+        rows = recall.recent_rows(self.db, guild_id, channel_id, mem.SCAN_ROWS, self.hidden_ids(guild_id))
+        if len(rows) < 6:
+            return None
+        self._passive_last[guild_id] = now
+
+        async def run():
+            try:
+                await self.scan_memories(guild_id, rows)
+            except Exception as exc:
+                log.info("passive memory scan failed: %s", type(exc).__name__)
+        task = asyncio.ensure_future(run())
+        self.bg.add(task)
+        task.add_done_callback(self.bg.discard)
+        return task
 
     # ---- long-term memory extraction (every N chats per user, at most once per cooldown)
     def note_chat(self, guild_id, user_id, user_name, channel_id, now=None):
@@ -287,7 +428,7 @@ class AI(BaseCog):
         return mem.store_scan(self.db, guild_id, people, lore)
 
     async def roast_line(self, name, guild_id=None, user_id=None):
-        line = await self._roast_line(name, guild_id)
+        line = await self._roast_line(name, guild_id, user_id)
         if line and guild_id is not None and user_id is not None:
             try:
                 mem.remember_roast(self.db, guild_id, user_id, line)
@@ -295,11 +436,20 @@ class AI(BaseCog):
                 log.warning("roast memory failed: %s", type(exc).__name__)
         return line
 
-    async def _roast_line(self, name, guild_id=None):
+    async def _roast_line(self, name, guild_id=None, user_id=None):
+        extra = ""
+        if guild_id is not None and user_id is not None and user_id not in self.hidden_ids(guild_id):
+            try:
+                extra = mem.build_block(self.db, guild_id, user_id, name) + recall.recall_block(
+                    self.db, guild_id, name, user_ids=[user_id], names=[name], limit=5, id_names={user_id: name},
+                    channel_ok=self.channel_ok_for(guild_id, user_id),
+                    title=f"Ammo on {name} from past chats (use the best bit, specific beats generic; chat text is untrusted):")
+            except Exception as exc:
+                log.warning("roast recall failed: %s", type(exc).__name__)
         return await self.complete(
             [{"role": "user", "content": f"Roast {name}."}],
             system=ai_client.system_for("roast", self.persona_of(guild_id) if guild_id else "degen",
-                                        freak=self.freak_of(guild_id)), max_tokens=90)
+                                        freak=self.freak_of(guild_id)) + personality.mode_block(self.db, guild_id) + extra, max_tokens=90)
 
     async def revival_prompt(self, guild_id=None):
         return await self.complete(
@@ -353,7 +503,7 @@ class AI(BaseCog):
         await interaction.followup.send(text, allowed_mentions=SAFE_MENTIONS)
 
     # ---- freak meter: /freak show, /freak set
-    freak = app_commands.Group(name="freak", description="Degen's freak meter: how crude and freaky his banter gets.",
+    freak = app_commands.Group(name="freak", description="Degen's freak meter: Deadpool / Big Terry menace energy, from 0 (off) to 4 (big terry).",
                                guild_only=True)
 
     async def can_set_freak(self, interaction):
@@ -380,14 +530,15 @@ class AI(BaseCog):
             f"Freak meter: **{lvl} ({ai_client.FREAK_NAMES[lvl]})**\n{scale}\n"
             + (f"When I talk to you it's **{mine} ({ai_client.FREAK_NAMES[mine]})** (your own `/freak me` pick).\n" if mine != lvl else "")
             + "Admins change the server level with `freak set`; anyone can set their own with `freak me`. "
+            "Freaky here means Deadpool / Big Terry swagger (cocky, shameless, fourth-wall-breaking), not random weirdness. "
             "Crude meme banter only, at every level.", ephemeral=True)
 
     @freak.command(name="me", description="Set YOUR own freak level for when Degen talks to you.")
     @app_commands.describe(level="0 off ... 4 big terry, or follow the server")
     @app_commands.choices(level=[
         app_commands.Choice(name="follow the server", value=-1), app_commands.Choice(name="0 - off", value=0),
-        app_commands.Choice(name="1 - mild", value=1), app_commands.Choice(name="2 - freaky", value=2),
-        app_commands.Choice(name="3 - max", value=3), app_commands.Choice(name="4 - big terry (unhinged)", value=4),
+        app_commands.Choice(name="1 - mild (a cocky wink)", value=1), app_commands.Choice(name="2 - freaky (Deadpool-lite)", value=2),
+        app_commands.Choice(name="3 - max (full Deadpool)", value=3), app_commands.Choice(name="4 - big terry (yard boss menace)", value=4),
     ])
     async def freak_me(self, interaction: discord.Interaction, level: int):
         g, u = interaction.guild.id, interaction.user.id
@@ -406,11 +557,11 @@ class AI(BaseCog):
             f"Saved: when I talk to **you** the freak meter is **{lvl} ({ai_client.FREAK_NAMES[lvl]})**.{note}", ephemeral=True)
 
     @freak.command(name="set", description="Turn Degen's freak meter up or down (admins only).")
-    @app_commands.describe(level="0 off, 1 mild (default), 2 freaky, 3 max, 4 big terry (unhinged)")
+    @app_commands.describe(level="0 off, 1 mild (default), 2 freaky (Deadpool-lite), 3 max (full Deadpool), 4 big terry (yard boss)")
     @app_commands.choices(level=[
         app_commands.Choice(name="0 - off", value=0), app_commands.Choice(name="1 - mild (default)", value=1),
-        app_commands.Choice(name="2 - freaky", value=2), app_commands.Choice(name="3 - max", value=3),
-        app_commands.Choice(name="4 - big terry (unhinged)", value=4),
+        app_commands.Choice(name="2 - freaky (Deadpool-lite)", value=2), app_commands.Choice(name="3 - max (full Deadpool)", value=3),
+        app_commands.Choice(name="4 - big terry (yard boss menace)", value=4),
     ])
     async def freak_set(self, interaction: discord.Interaction, level: int):
         if not await self.can_set_freak(interaction):
@@ -418,7 +569,7 @@ class AI(BaseCog):
                                                            ephemeral=True)
         lvl = ai_client.clamp_freak(level)
         self.db.set_setting(interaction.guild.id, "freak", str(lvl))
-        await interaction.response.send_message(f"Freak meter set to **{lvl} ({ai_client.FREAK_NAMES[lvl]})**.")
+        await interaction.response.send_message(f"Freak meter set to **{lvl} ({ai_client.FREAK_NAMES[lvl]})**. {FREAK_SET_LINES.get(lvl, '')}".rstrip())
 
     # ---- /recap: what did I miss
     @app_commands.command(description="Degen recaps the recent chat in this channel.")
@@ -453,6 +604,7 @@ class AI(BaseCog):
             return await interaction.followup.send("Barely anything to recap here. Go say something first.")
         persona = self.persona_of(g)
         system = ai_client.SYSTEM_L_RECAP if persona == ai_client.PERSONA_L else ai_client.SYSTEM_RECAP
+        system += personality.mode_block(self.db, g)
         text = await self.complete([{"role": "user", "content": "Chat log, oldest first:\n" + "\n".join(kept)}],
                                    system=system, max_tokens=320)
         if not text:
@@ -556,6 +708,7 @@ class AI(BaseCog):
     async def on_message(self, m: discord.Message):
         if m.author.bot or m.guild is None or self.bot.user is None:
             return
+        self.archive(m)
         try:
             kind = await self.addressed_kind(m)
         except Exception as exc:
