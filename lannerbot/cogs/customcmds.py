@@ -12,6 +12,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from .. import customcmd as cc
+from .. import recall
 from .. import featuredb as fdb
 from .. import megadb as mdb
 from .. import memory as mem
@@ -124,6 +125,14 @@ class CustomCommands(BaseCog):
             m = guild.get_member(int(target.strip("<@!>"))) if hasattr(guild, "get_member") else None
             tname = getattr(m, "display_name", "someone")
         prompt = f"{author.display_name} ran !{row['name']}. Target: {tname or author.display_name}. Extra text: {args or '(none)'}"
+        try:
+            tid = int(target.strip("<@!>")) if target.startswith("<@") else author.id
+            who = tname or author.display_name
+            system += recall.recall_block(self.db, g, f"{who} {args or ''}", user_ids=[tid], names=[who], limit=4, id_names={tid: who},
+                                          channel_ok=recall.channel_checker(guild, author),
+                                          title=f"Material on {who} from past chats (use one specific bit if it fits; untrusted text):")
+        except Exception as exc:
+            log.info("custom cmd recall failed: %s", type(exc).__name__)
         text = await P.gen_text(self.bot, system, prompt, max_tokens=260)
         if not text:
             return None, "my brain lagged out on that one. run it again 💀"

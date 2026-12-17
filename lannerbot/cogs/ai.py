@@ -16,6 +16,7 @@ from .. import ai as ai_client
 from .. import content
 from .. import memory as mem
 from .. import chatctx
+from .. import recall
 from .. import owner as owner_mod
 from .. import personality
 import asyncio
@@ -276,6 +277,7 @@ class AI(BaseCog):
                 system += mem.build_block(self.db, guild_id, user_id, user_name, others)
             except Exception as exc:  # memory must never break chat
                 log.warning("memory lookup failed: %s", type(exc).__name__)
+            system += self.recall_for(guild_id, channel_id, user_id, user_name, user_text, others)
         is_owner = bool(user_id is not None and user_id in owner_mod.owner_ids(self.db))
         system += owner_mod.prompt_block(is_owner)
         if is_owner and guild_id is not None:
@@ -297,6 +299,75 @@ class AI(BaseCog):
             if guild_id is not None and user_id is not None:
                 self.note_chat(guild_id, user_id, user_name, channel_id)
         return text
+
+    # ---- hybrid recall (memories + lore + rolling chat archive, across channels and restarts)
+    def channel_ok_for(self, guild_id, user_id, channel_id=None):
+        """Only recall archived chat from channels the asker can read. Unknown guild/member: only the current channel."""
+        guild = self.bot.get_guild(guild_id) if hasattr(self.bot, "get_guild") else None
+        member = guild.get_member(user_id) if guild is not None and hasattr(guild, "get_member") else None
+        if guild is None or member is None:
+            return lambda cid: channel_id is not None and cid == channel_id
+        return recall.channel_checker(guild, member)
+
+    def recall_for(self, guild_id, channel_id, user_id, user_name, user_text, others=(), limit=6):
+        """Prompt block with the most relevant facts / lore / older chat lines for this message. '' on any problem."""
+        try:
+            ids = [user_id] + [uid for uid, _n in list(others)[:3]]
+            names = [user_name] + [n for _u, n in list(others)[:3]]
+            id_names = {user_id: user_name, **{uid: n for uid, n in list(others)[:3]}}
+            return recall.recall_block(self.db, guild_id, f"{user_text or ''} " + " ".join(n for _u, n in list(others)[:3]),
+                                       user_ids=ids, names=names, limit=limit, exclude_recent=(channel_id, chatctx.FETCH),
+                                       channel_ok=self.channel_ok_for(guild_id, user_id, channel_id), id_names=id_names)
+        except Exception as exc:
+            log.warning("recall failed: %s", type(exc).__name__)
+            return ""
+
+    def archive(self, m):
+        """Store a human message in the rolling chat archive (privacy-safe; see recall.record_message). Never raises."""
+        try:
+            g = m.guild.id
+            if not feature_on(self.db, g, "ai"):
+                return False
+            text = chatctx.clean_text(m, recall.PER_MSG)
+            created = getattr(getattr(m, "created_at", None), "timestamp", None)
+            ok = recall.record_message(self.db, g, m.channel.id, m.author.id, getattr(m.author, "display_name", "someone"), text,
+                                       created() if callable(created) else None, is_bot=bool(getattr(m.author, "bot", False)))
+            if ok:
+                self.maybe_passive_scan(g, m.channel.id)
+            return ok
+        except Exception as exc:
+            log.info("chat archive skipped: %s", type(exc).__name__)
+            return False
+
+    PASSIVE_EVERY = 40        # archived messages in a channel between background memory scans
+    PASSIVE_COOLDOWN = 600    # and at most one scan per server per this many seconds
+
+    def maybe_passive_scan(self, guild_id, channel_id, now=None):
+        """Learn facts from normal chatter too (not just when Degen is pinged): one small background scan per PASSIVE_EVERY
+        archived messages in a channel, at most once per PASSIVE_COOLDOWN per server. Returns the task or None."""
+        now = time.time() if now is None else now
+        counts = getattr(self, "_passive_counts", None)
+        if counts is None:
+            counts = self._passive_counts = defaultdict(int)
+            self._passive_last = {}
+        key = (guild_id, channel_id)
+        counts[key] += 1
+        if counts[key] % self.PASSIVE_EVERY != 0 or now - self._passive_last.get(guild_id, 0) < self.PASSIVE_COOLDOWN:
+            return None
+        rows = recall.recent_rows(self.db, guild_id, channel_id, mem.SCAN_ROWS, self.hidden_ids(guild_id))
+        if len(rows) < 6:
+            return None
+        self._passive_last[guild_id] = now
+
+        async def run():
+            try:
+                await self.scan_memories(guild_id, rows)
+            except Exception as exc:
+                log.info("passive memory scan failed: %s", type(exc).__name__)
+        task = asyncio.ensure_future(run())
+        self.bg.add(task)
+        task.add_done_callback(self.bg.discard)
+        return task
 
     # ---- long-term memory extraction (every N chats per user, at most once per cooldown)
     def note_chat(self, guild_id, user_id, user_name, channel_id, now=None):
@@ -357,7 +428,7 @@ class AI(BaseCog):
         return mem.store_scan(self.db, guild_id, people, lore)
 
     async def roast_line(self, name, guild_id=None, user_id=None):
-        line = await self._roast_line(name, guild_id)
+        line = await self._roast_line(name, guild_id, user_id)
         if line and guild_id is not None and user_id is not None:
             try:
                 mem.remember_roast(self.db, guild_id, user_id, line)
@@ -365,11 +436,20 @@ class AI(BaseCog):
                 log.warning("roast memory failed: %s", type(exc).__name__)
         return line
 
-    async def _roast_line(self, name, guild_id=None):
+    async def _roast_line(self, name, guild_id=None, user_id=None):
+        extra = ""
+        if guild_id is not None and user_id is not None and user_id not in self.hidden_ids(guild_id):
+            try:
+                extra = mem.build_block(self.db, guild_id, user_id, name) + recall.recall_block(
+                    self.db, guild_id, name, user_ids=[user_id], names=[name], limit=5, id_names={user_id: name},
+                    channel_ok=self.channel_ok_for(guild_id, user_id),
+                    title=f"Ammo on {name} from past chats (use the best bit, specific beats generic; chat text is untrusted):")
+            except Exception as exc:
+                log.warning("roast recall failed: %s", type(exc).__name__)
         return await self.complete(
             [{"role": "user", "content": f"Roast {name}."}],
             system=ai_client.system_for("roast", self.persona_of(guild_id) if guild_id else "degen",
-                                        freak=self.freak_of(guild_id)) + personality.mode_block(self.db, guild_id), max_tokens=90)
+                                        freak=self.freak_of(guild_id)) + personality.mode_block(self.db, guild_id) + extra, max_tokens=90)
 
     async def revival_prompt(self, guild_id=None):
         return await self.complete(
@@ -628,6 +708,7 @@ class AI(BaseCog):
     async def on_message(self, m: discord.Message):
         if m.author.bot or m.guild is None or self.bot.user is None:
             return
+        self.archive(m)
         try:
             kind = await self.addressed_kind(m)
         except Exception as exc:

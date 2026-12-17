@@ -1,8 +1,9 @@
-"""Degen's long-term memory commands: /memory view|lore|forget|wipe|addlore and /remember."""
+"""Degen's long-term memory commands: /memory view|search|lore|forget|wipe|addlore and /remember."""
 import discord
 from discord import app_commands
 
 from .. import memory as mem
+from .. import recall
 from ..util import BaseCog, embed, PURPLE, BLUE
 
 perm = app_commands.checks.has_permissions(manage_guild=True)
@@ -34,6 +35,43 @@ class Memory(BaseCog):
     @app_commands.describe(user="Whose memories (default: you)")
     async def show(self, interaction: discord.Interaction, user: discord.Member | None = None):
         await self.view.callback(self, interaction, user)
+
+    @memory.command(name="search", description="Ask what Degen remembers about a person or topic (facts, lore and old chats).")
+    @app_commands.describe(query="A topic, inside joke or question, e.g. 'valorant' or 'the pizza incident'",
+                           user="Focus on what Degen remembers about this person")
+    async def search(self, interaction: discord.Interaction, query: app_commands.Range[str, 0, 100] = "",
+                     user: discord.Member | None = None):
+        g = interaction.guild.id
+        q = " ".join((query or "").split())
+        if not q and user is None:
+            return await interaction.response.send_message("Give me a `query`, a `user`, or both.", ephemeral=True)
+        if q and not mem.is_clean(q):
+            return await interaction.response.send_message("Not searching for that one (hard line).", ephemeral=True)
+        from .. import featuredb
+        if user is not None and featuredb.is_opted_out(self.db, g, user.id):
+            return await interaction.response.send_message(
+                f"**{user.display_name}** opted out of being remembered, so I've got nothing to share.", ephemeral=True)
+        hits = recall.search(self.db, g, q, user_ids=[user.id] if user else [], names=[user.display_name] if user else [],
+                             limit=12, channel_ok=recall.channel_checker(interaction.guild, interaction.user))
+        title = "🔎 What I remember" + (f" about {user.display_name}" if user else "") + (f": {q}" if q else "")
+        if not hits:
+            return await interaction.response.send_message(embed=embed(title[:250], "Nothing comes to mind. Either it never happened "
+                                                                       "or y'all never talked about it around me.", PURPLE),
+                                                           ephemeral=True, allowed_mentions=NO_PINGS)
+        names = {}
+        getm = getattr(interaction.guild, "get_member", None)
+        for h in hits:
+            if h.user_id and h.user_id not in names and getm:
+                m = getm(h.user_id)
+                names[h.user_id] = getattr(m, "display_name", None) or "someone"
+        groups = {"🧠 Facts": [], "📜 Lore": [], "💬 From past chats": []}
+        for h in hits:
+            key = "💬 From past chats" if h.source == "chat" else "📜 Lore" if h.source in ("lore", "jlore") else "🧠 Facts"
+            groups[key].append(discord.utils.escape_mentions(h.line(names=names))[:300])
+        body = "\n\n".join(f"**{k}**\n" + "\n".join("• " + x for x in v) for k, v in groups.items() if v)
+        await interaction.response.send_message(embed=embed(title[:250], body[:3900] + "\n\n-# Only you can see this. Opted-out people "
+                                                            "and channels you can't read are never shown.", PURPLE),
+                                                ephemeral=True, allowed_mentions=NO_PINGS)
 
     @memory.command(name="lore", description="See Degen's server-wide lore notes.")
     async def lore(self, interaction: discord.Interaction):

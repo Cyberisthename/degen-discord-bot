@@ -417,6 +417,11 @@ def export_user(db, g, u):
     out["court_title"] = t["title"] if t else None
     out["news_items_about_you"] = [{"kind": r["kind"], "text": r["text"], "ts": r["ts"]} for r in news_about(db, g, u)]
     try:
+        from . import recall
+        out["chat_archive"] = recall.user_rows(db, g, u, 500)
+    except Exception:
+        out["chat_archive"] = []
+    try:
         out["settings"] = {"freak_meter": db.get_setting(g, "freak_user_%s" % int(u), None)}
     except Exception:
         out["settings"] = {}

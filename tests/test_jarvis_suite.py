@@ -203,7 +203,7 @@ def test_meme_guards():
     assert memegen.transform_refusal("wearing a button-up shirt") is None
     assert memegen.transform_refusal("naked") and memegen.transform_refusal("sexy bikini")
     assert memegen.transform_refusal("a schoolgirl in lingerie")
-    assert "Fully clothed" in memegen.safe_prompt("a maid")
+    assert "fully clothed, SFW" in memegen.safe_prompt("a maid")
     assert memegen.caption_ok("when the wifi dies") and not memegen.caption_ok("send nudes")
 
 

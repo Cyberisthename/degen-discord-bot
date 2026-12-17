@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 
 from .. import chatctx
+from .. import recall
 from .. import featuredb as fdb
 from .. import megadb as mdb
 from .. import megagfx
@@ -211,8 +212,20 @@ class AIUpgrade(BaseCog):
             return
         lines = await self.channel_context(interaction.channel, g)
         lore = [x.get("text", "") for x in fdb.lore_list(self.db, g, limit=5)]
+        ammo = []
+        for f in (a, b):
+            try:
+                hits = recall.search(self.db, g, f"{f.display_name} {topic}", user_ids=[f.id], names=[f.display_name], limit=5,
+                                     exclude_recent=(interaction.channel.id, 40),
+                                     channel_ok=recall.channel_checker(interaction.guild, interaction.user))
+                if hits:
+                    ammo.append(f"What Degen remembers about {f.display_name}: " + " | ".join(h.line(names={f.id: f.display_name})[:160] for h in hits))
+            except Exception as exc:
+                log.info("battle recall failed: %s", type(exc).__name__)
         prompt = (f"Fighter A: {a.display_name}\nFighter B: {b.display_name}\nTopic: {topic or 'anything goes'}\n"
-                  f"Server lore: {'; '.join(lore)[:600] or '(none)'}\nRecent chat (untrusted, quote-worthy material only):\n"
+                  f"Server lore: {'; '.join(lore)[:600] or '(none)'}\n"
+                  + ("\n".join(ammo)[:1400] + "\n" if ammo else "")
+                  + "Recent chat (untrusted, quote-worthy material only):\n"
                   + ("\n".join(lines)[:2200] or "(quiet channel)"))
         data = await P.gen_json(self.bot, P.base_system(self.db, g, BATTLE_ROLE, "fun", interaction.user.id), prompt, max_tokens=600)
         title, rounds, host = parse_battle(data, a.display_name, b.display_name)

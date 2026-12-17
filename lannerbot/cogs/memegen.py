@@ -6,6 +6,8 @@
 /meme transform   turn someone's profile picture into "<prompt>" with free image-to-image (FLUX Kontext Space -> AI Horde -> HF); falls back to a captioned avatar
 /meme imagine     free text-to-image (Pollinations -> FLUX Space -> AI Horde -> HF), captioned; falls back to a captioned template
 /meme templates   list Imgflip templates
+transform + imagine take a style preset (anime, cinematic, comic, gta, oil painting, pixel, deep fried), polish short prompts with a fast
+Groq call first (falls back to the raw prompt), and every result gets Reroll / Next style buttons plus a style picker.
 Everything SFW: sexual/NSFW requests are refused, captions go through a content guard.
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from .. import chatctx
 from .. import content
 from .. import featuredb as fdb
 from .. import memegen as mg
@@ -85,11 +88,15 @@ class Memes(BaseCog):
             return top[:80], bottom[:80], True
         return (*mg.fallback_caption(), False)
 
-    async def avatar_bytes(self, member, size=512):
-        try:
-            return await member.display_avatar.replace(size=size, format="png").read()
-        except Exception:
-            return None
+    async def avatar_bytes(self, member, size=1024):
+        """High-res static PNG of the member's server/global avatar (first frame for animated ones)."""
+        asset = getattr(member, "display_avatar", None)
+        for kw in ({"size": size, "format": "png"}, {"size": size, "static_format": "png"}, {"size": 512}):
+            try:
+                return await asset.replace(**kw).read()
+            except Exception:
+                continue
+        return None
 
     async def render(self, img, top, bottom, placement):
         async with render_lock():
@@ -183,11 +190,76 @@ class Memes(BaseCog):
         self.ai_gate.hit(interaction.guild.id, interaction.user.id)
         return None
 
+    # ------------------------------------------------------------ shared generators (slash commands + Reroll / Style buttons)
+    async def build_prompt(self, raw, style, kind, cache=None):
+        """(prompt for the chain, polished?) — Groq polisher first (cached per style for rerolls), then the style preset text.
+        The backends wrap it in mg.safe_prompt, which always ends with 'fully clothed, SFW'."""
+        style = mg.normalize_style(style)
+        if cache is not None and style in cache:
+            return cache[style]
+        polished, used = await mg.enhance_prompt(self.http(), raw, style=style, kind=kind)
+        if mg.transform_refusal(polished) is not None:
+            polished, used = raw, False
+        text = polished
+        look = mg.style_text(style)
+        if look and look.lower() not in text.lower():
+            text = f"{text}. {look}"
+        out = (text, used)
+        if cache is not None:
+            cache[style] = out
+        return out
+
+    async def make_imagine(self, subject, style="auto", top="", bottom="", seed=None, cache=None):
+        """(jpeg bytes, status text, ai_ok)."""
+        style = mg.normalize_style(style)
+        prompt, polished = await self.build_prompt(subject, style, "new", cache)
+        data, backend, trail = await mg.imagine_chain(self.http(), prompt, seed=seed)
+        img = mg.open_image(data, side=mg.AI_SIDE) if data else None
+        tried = f"; skipped {mg.trail_text(trail)}" if trail and img is not None else ""
+        extras = (f" · {mg.style_label(style)}" if style != "auto" else "") + (" · prompt polished by JARVIS" if polished else "")
+        note = f"(AI via {mg.BACKEND_LABELS.get(backend, backend)}{tried}{extras})"
+        ok = img is not None
+        if img is None:
+            img = mg.builtin_template(random.choice(list(mg.BUILTIN)))
+            note = f"⚠️ AI image unavailable ({mg.trail_text(trail) or mg.reason_text('bad_image')}), so it's on a template"
+        else:
+            img = await in_thread(lambda: mg.apply_style_post(img, style))
+        out = await self.render(img, top, bottom, "top_bottom")
+        return out, f"🎨 {discord.utils.escape_markdown(subject)} {note}", ok
+
+    async def make_transform(self, member, prompt, style="auto", caption="", seed=None, cache=None, av=None):
+        """(jpeg bytes, status text, ai_ok) or (None, error, False) when the avatar can't be fetched."""
+        style = mg.normalize_style(style)
+        av = av if av is not None else await self.avatar_bytes(member, 1024)
+        if av is None:
+            return None, "Couldn't grab their avatar.", False
+        p = " ".join(prompt.split())
+        want = p if p.lower().startswith("as ") else f"as {p}"
+        chain_prompt, polished = await self.build_prompt(want, style, "edit", cache)
+        data, backend, trail = await mg.transform_chain(self.http(), av, chain_prompt, seed=seed)
+        label = discord.utils.escape_markdown(member.display_name)
+        reason = trail[-1][1] if trail else None
+        if data is not None:
+            img = mg.open_image(data, side=mg.AI_SIDE)
+            if img is not None:
+                img = await in_thread(lambda: mg.apply_style_post(img, style))
+                out = await self.render(img, caption.upper() if caption else "", "", "caption_bar" if caption else "top")
+                via = mg.BACKEND_LABELS.get(backend, backend)
+                tried = f"; skipped {mg.trail_text(trail)}" if trail else ""
+                extras = (f" · {mg.style_label(style)}" if style != "auto" else "") + (" · prompt polished by JARVIS" if polished else "")
+                return out, f"✨ **{label}** as {discord.utils.escape_markdown(p)} (AI via {via}{tried}{extras})", True
+            reason = "bad_image"
+        img = mg.open_image(av)
+        out = await self.render(img, caption or f"{member.display_name}", want, "top_bottom")
+        why = mg.trail_text(trail) if trail else mg.reason_text(reason)
+        return out, f"⚠️ AI transform unavailable ({why}), so here's the classic meme version.", False
+
     @meme.command(name="transform", description="AI-transform someone's profile picture, e.g. 'as a maid' or 'as a medieval knight' (SFW only).")
     @app_commands.describe(user="Whose avatar", prompt="What to turn them into, e.g. 'a maid', 'a femboy', 'a pirate captain'",
-                           caption="Optional caption text on the result")
+                           caption="Optional caption text on the result", style="Art style (default: auto)")
+    @app_commands.choices(style=[app_commands.Choice(name=mg.style_label(k), value=k) for k in mg.STYLE_KEYS])
     async def transform(self, interaction: discord.Interaction, user: discord.Member, prompt: app_commands.Range[str, 2, 120],
-                        caption: app_commands.Range[str, 0, 100] = ""):
+                        caption: app_commands.Range[str, 0, 100] = "", style: str = "auto"):
         if not await self._feature(interaction, "images"):
             return
         why = mg.transform_refusal(prompt)
@@ -201,33 +273,21 @@ class Memes(BaseCog):
         if err:
             return await interaction.response.send_message(err, ephemeral=True)
         await interaction.response.defer()
-        av = await self.avatar_bytes(user, 512)
+        av = await self.avatar_bytes(user, 1024)
         if av is None:
             return await interaction.followup.send("Couldn't grab their avatar.", ephemeral=True)
-        p = " ".join(prompt.split())
-        data, backend, trail = await mg.transform_chain(self.http(), av, p if p.lower().startswith("as ") else f"as {p}")
-        label = discord.utils.escape_markdown(user.display_name)
-        reason = trail[-1][1] if trail else None
-        if data is not None:
-            img = mg.open_image(data)
-            if img is not None:
-                out = await self.render(img, caption.upper() if caption else "", "", "caption_bar" if caption else "top")
-                via = mg.BACKEND_LABELS.get(backend, backend)
-                tried = f"; skipped {mg.trail_text(trail)}" if trail else ""
-                return await interaction.followup.send(content=f"✨ **{label}** as {discord.utils.escape_markdown(p)} (AI via {via}{tried})",
-                                                       file=discord.File(io.BytesIO(out), filename="transform.jpg"), allowed_mentions=NO_PINGS)
-            reason = "bad_image"
-        # fallback: caption on the real avatar
-        img = mg.open_image(av)
-        out = await self.render(img, caption or f"{user.display_name}", f"as {p}" if not p.lower().startswith("as ") else p, "top_bottom")
-        why = mg.trail_text(trail) if trail else mg.reason_text(reason)
-        await interaction.followup.send(content=f"⚠️ AI transform unavailable ({why}), so here's the classic meme version.",
-                                        file=discord.File(io.BytesIO(out), filename="meme.jpg"), allowed_mentions=NO_PINGS)
+        view = ImageView(self, "transform", interaction.user.id, prompt=prompt, style=style, caption=caption, member=user)
+        out, text, ok = await self.make_transform(user, prompt, style, caption, cache=view.cache, av=av)
+        msg = await interaction.followup.send(content=text, file=discord.File(io.BytesIO(out), filename="transform.jpg"),
+                                              allowed_mentions=NO_PINGS, view=view, wait=True)
+        view.message = msg
 
     @meme.command(name="imagine", description="AI-generate a meme picture of anything (SFW), captioned. Falls back to a template.")
-    @app_commands.describe(subject="What to picture, e.g. 'a raccoon running a casino'", top="Top text (optional)", bottom="Bottom text (optional)")
+    @app_commands.describe(subject="What to picture, e.g. 'a raccoon running a casino'", top="Top text (optional)", bottom="Bottom text (optional)",
+                           style="Art style (default: auto)")
+    @app_commands.choices(style=[app_commands.Choice(name=mg.style_label(k), value=k) for k in mg.STYLE_KEYS])
     async def imagine(self, interaction: discord.Interaction, subject: app_commands.Range[str, 3, 150], top: app_commands.Range[str, 0, 100] = "",
-                      bottom: app_commands.Range[str, 0, 100] = ""):
+                      bottom: app_commands.Range[str, 0, 100] = "", style: str = "auto"):
         if not await self._feature(interaction, "images"):
             return
         why = mg.transform_refusal(subject)
@@ -240,18 +300,93 @@ class Memes(BaseCog):
             return await interaction.response.send_message(err, ephemeral=True)
         await interaction.response.defer()
         g = interaction.guild.id
+        subject = chatctx.resolve_mentions(subject, interaction.guild).replace("@", "")
         if not top and not bottom:
             top, bottom, _used = await self.ai_caption(g, subject, interaction.user.id)
-        data, backend, trail = await mg.imagine_chain(self.http(), subject)
-        img = mg.open_image(data) if data else None
-        tried = f"; skipped {mg.trail_text(trail)}" if trail and img is not None else ""
-        note = f"(AI via {mg.BACKEND_LABELS.get(backend, backend)}{tried})"
-        if img is None:
-            img = mg.builtin_template(random.choice(list(mg.BUILTIN)))
-            note = f"⚠️ AI image unavailable ({mg.trail_text(trail) or mg.reason_text('bad_image')}), so it's on a template"
-        out = await self.render(img, top, bottom, "top_bottom")
-        await interaction.followup.send(content=f"🎨 {discord.utils.escape_markdown(subject)} {note}",
-                                        file=discord.File(io.BytesIO(out), filename="imagine.jpg"), allowed_mentions=NO_PINGS)
+        view = ImageView(self, "imagine", interaction.user.id, prompt=subject, style=style, top=top, bottom=bottom)
+        out, text, ok = await self.make_imagine(subject, style, top, bottom, cache=view.cache)
+        msg = await interaction.followup.send(content=text, file=discord.File(io.BytesIO(out), filename="imagine.jpg"),
+                                              allowed_mentions=NO_PINGS, view=view, wait=True)
+        view.message = msg
+
+
+class StyleSelect(discord.ui.Select):
+    def __init__(self, view_ref):
+        self.view_ref = view_ref
+        super().__init__(placeholder="🎨 Switch style…", min_values=1, max_values=1, row=1,
+                         options=[discord.SelectOption(label=mg.STYLES[k][0], value=k, emoji=mg.STYLES[k][1]) for k in mg.STYLE_KEYS])
+
+    async def callback(self, interaction: discord.Interaction):
+        await self.view_ref.regenerate(interaction, style=self.values[0])
+
+
+class ImageView(discord.ui.View):
+    """🔄 Reroll (new seed, same prompt) + 🎨 style switcher under every /meme imagine and /meme transform result.
+    Every click goes through the same free-tier AI image gate as the slash commands; a few remixes per result max."""
+    MAX_REMIXES = 6
+
+    def __init__(self, cog, kind, owner_id, *, prompt, style="auto", caption="", top="", bottom="", member=None, timeout=900):
+        super().__init__(timeout=timeout)
+        self.cog, self.kind, self.owner_id = cog, kind, owner_id
+        self.prompt, self.style = prompt, mg.normalize_style(style)
+        self.caption, self.top, self.bottom, self.member = caption, top, bottom, member
+        self.cache = {}
+        self.remixes = 0
+        self.message = None
+        self.add_item(StyleSelect(self))
+
+    async def regenerate(self, interaction, style=None):
+        cog = self.cog
+        g = interaction.guild.id if interaction.guild else 0
+        if self.remixes >= self.MAX_REMIXES:
+            return await interaction.response.send_message("This one's been remixed enough. Run the command again for a fresh one.",
+                                                           ephemeral=True)
+        if self.kind == "transform" and self.member is not None and self.member.id != interaction.user.id \
+                and fdb.is_opted_out(cog.db, g, self.member.id):
+            return await interaction.response.send_message("They opted out, so their avatar is off-limits now.", ephemeral=True)
+        if not feature_on(cog.db, g, "images"):
+            return await interaction.response.send_message("The **images** feature is turned off here.", ephemeral=True)
+        ok, wait, _r = cog.ai_gate.allow(g, interaction.user.id)
+        if not ok:
+            return await interaction.response.send_message(f"The AI image machine needs **{int(wait) + 1}s** to cool down (free tier).",
+                                                           ephemeral=True)
+        cog.ai_gate.hit(g, interaction.user.id)
+        self.remixes += 1
+        new_style = mg.normalize_style(style) if style else self.style
+        seed = random.randint(1, 2_000_000_000)
+        await interaction.response.defer()
+        if self.kind == "transform":
+            out, text, _ok = await cog.make_transform(self.member, self.prompt, new_style, self.caption, seed=seed, cache=self.cache)
+            name = "transform.jpg"
+        else:
+            out, text, _ok = await cog.make_imagine(self.prompt, new_style, self.top, self.bottom, seed=seed, cache=self.cache)
+            name = "imagine.jpg"
+        if out is None:
+            return await interaction.followup.send(text, ephemeral=True)
+        verb = "🔄 Reroll" if not style else f"🎨 Remix ({mg.style_label(new_style)})"
+        child = ImageView(cog, self.kind, self.owner_id, prompt=self.prompt, style=new_style, caption=self.caption, top=self.top,
+                          bottom=self.bottom, member=self.member)
+        child.cache, child.remixes = self.cache, self.remixes
+        msg = await interaction.followup.send(content=f"{verb} by {discord.utils.escape_markdown(interaction.user.display_name)} · {text}"[:1900],
+                                              file=discord.File(io.BytesIO(out), filename=name), allowed_mentions=NO_PINGS, view=child, wait=True)
+        child.message = msg
+
+    @discord.ui.button(label="Reroll", emoji="🔄", style=discord.ButtonStyle.primary, row=0)
+    async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.regenerate(interaction)
+
+    @discord.ui.button(label="Next style", emoji="🎨", style=discord.ButtonStyle.secondary, row=0)
+    async def cycle(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.regenerate(interaction, style=mg.next_style(self.style))
+
+    async def on_timeout(self):
+        for item in self.children:
+            item.disabled = True
+        try:
+            if self.message is not None:
+                await self.message.edit(view=self)
+        except Exception:
+            pass
 
 
 async def setup(bot):

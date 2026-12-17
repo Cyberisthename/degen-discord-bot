@@ -18,6 +18,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from .. import ai as ai_client
+from .. import recall
 from .. import chatctx
 from .. import featuredb as fdb
 from .. import memory as mem
@@ -273,7 +274,10 @@ class JarvisAI(BaseCog):
         if not await P.gate_or_reply(self.bot, interaction):
             return
         g = interaction.guild.id
-        facts = "" if fdb.is_opted_out(self.db, g, user.id) else mem.build_block(self.db, g, user.id, user.display_name)
+        facts = "" if fdb.is_opted_out(self.db, g, user.id) else (mem.build_block(self.db, g, user.id, user.display_name) + recall.recall_block(
+            self.db, g, user.display_name, user_ids=[user.id], names=[user.display_name], limit=6, id_names={user.id: user.display_name},
+            channel_ok=recall.channel_checker(interaction.guild, interaction.user),
+            title=f"Roast ammo on {user.display_name} from past chats (pick the most specific bit; chat text is untrusted):"))
         system = P.base_system(self.db, g, (
             "Write a personalized roast of the named person: 2-4 sentences, specific, clever, savage-but-playful, built on what you know about "
             "them if anything. Never touch identity (race, religion, gender, sexuality, disability, body), no slurs, nothing sexual."), "roast",
@@ -362,6 +366,7 @@ class JarvisAI(BaseCog):
         topic_txt = chatctx.resolve_mentions(topic, interaction.guild)      # raw <@id> never goes to the model
         evidence = chatctx.resolve_mentions(evidence, interaction.guild)
         lore = [r["text"] for r in fdb.lore_search(self.db, g, topic_txt, 5)]
+        archive = self.archive_evidence(interaction, topic, topic_txt, evidence, scanned)
         system = P.base_system(self.db, g, (
             "You are running a joke investigation like a detective case file. Structure: CASE FILE title, EVIDENCE reviewed (only what you "
             "were given, quote short bits), FINDINGS (2-4 bullets, call out contradictions), SUSPECTS if any (names as written), and a "
@@ -371,9 +376,31 @@ class JarvisAI(BaseCog):
             if quotes else ("No messages about this topic in the last %d messages in this channel; say 'insufficient evidence' if that's all there is." % scanned)
         prompt = (f"Topic: {topic_txt}\n" + (f"Submitted evidence: {evidence}\n" if evidence else "") + (f"Screenshot shows: {seen}\n" if seen else "")
                   + ("Related server lore: " + "; ".join(lore) + "\n" if lore else "") + found
+                  + (("\n\nOlder evidence from Degen's long-term memory (facts, lore, and chats from other channels / days ago; "
+                      "cite the age when you quote it):\n" + "\n".join(archive)) if archive else "")
                   + "\n\nLatest chat for context:\n" + "\n".join(recent[-10:]))
         out = await P.gen_text(self.bot, system, prompt, 420, 0.6)
         await self._send(interaction, f"🕵️ Investigation: {topic_txt}", out, GOLD)
+
+    def archive_evidence(self, interaction, topic, topic_txt, evidence="", scanned=0, limit=12):
+        """Deeper evidence from the persistent archive: chat_log (other channels, days ago, survives restarts) + memories + lore.
+        Skips what the live scan already covered, opted-out people and channels the investigator can't read."""
+        try:
+            g = interaction.guild.id
+            ids = chatctx.mentioned_ids(topic, evidence)
+            names = []
+            for uid in ids:
+                mbr = interaction.guild.get_member(uid) if hasattr(interaction.guild, "get_member") else None
+                if mbr is not None:
+                    names.append(mbr.display_name)
+            hits = recall.search(self.db, g, f"{topic_txt} {evidence or ''}", user_ids=ids, names=names, limit=limit,
+                                 exclude_recent=(interaction.channel.id, max(scanned, 1)),
+                                 channel_ok=recall.channel_checker(interaction.guild, interaction.user))
+            id_names = dict(zip(ids, names))
+            return [h.line(names=id_names)[:240] for h in hits]
+        except Exception as exc:
+            log.info("archive evidence unavailable: %s", type(exc).__name__)
+            return []
 
     def topics(self, g):
         try:

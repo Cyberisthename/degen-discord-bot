@@ -83,6 +83,9 @@ class DB:
         # Mega Update tables (custom commands, crews, crew wars, daily quests): new tables only, created if missing
         from . import megadb
         megadb.ensure(self.conn)
+        # Recall upgrade: rolling chat archive (chat_log), new table only, created if missing
+        from . import recall
+        recall.ensure(self.conn)
 
     # ---- users
     def user(self, g, u):
@@ -478,7 +481,11 @@ class DB:
         else:
             cur = self.conn.execute("DELETE FROM memories WHERE guild_id=? AND user_id=?", (g, u))
         self.conn.commit()
-        return cur.rowcount
+        n = cur.rowcount
+        # forgetting someone also forgets what they said in the rolling chat archive (chat_log)
+        from . import recall
+        recall.forget(self, g, u)
+        return n
 
     def mem_add_roast(self, g, u, fact, keep=3):
         """Store a roast Degen gave someone (source 'roast'); only the newest keep stay. Returns False for a repeat."""
