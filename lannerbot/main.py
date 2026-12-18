@@ -21,7 +21,9 @@ EXTENSIONS = ["lannerbot.cogs.economy", "lannerbot.cogs.casino", "lannerbot.cogs
               "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",
               "lannerbot.cogs.news", "lannerbot.cogs.memegen",
               # Mega Update: Custom Commands 2.0 (/cmd + !triggers), AI upgrades (/ai + right-click actions), Crews & Crew Wars (/crew)
-              "lannerbot.cogs.customcmds", "lannerbot.cogs.ai_upgrade", "lannerbot.cogs.crews"]
+              "lannerbot.cogs.customcmds", "lannerbot.cogs.ai_upgrade", "lannerbot.cogs.crews",
+              # Full-history scanner: /thefiles declassified dossier
+              "lannerbot.cogs.thefiles"]
 # optional: if one of these fails to load, the rest of the bot still starts (logged as an error)
 OPTIONAL_EXTENSIONS = {"lannerbot.cogs.imagemaker", "lannerbot.cogs.wheel", "lannerbot.cogs.stage",
                        "lannerbot.cogs.jarvis_ai", "lannerbot.cogs.lore", "lannerbot.cogs.court", "lannerbot.cogs.scenarios",

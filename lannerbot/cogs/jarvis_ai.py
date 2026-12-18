@@ -367,6 +367,7 @@ class JarvisAI(BaseCog):
         evidence = chatctx.resolve_mentions(evidence, interaction.guild)
         lore = [r["text"] for r in fdb.lore_search(self.db, g, topic_txt, 5)]
         archive = self.archive_evidence(interaction, topic, topic_txt, evidence, scanned)
+        archive = archive + await self.full_history_evidence(interaction, topic, evidence, topic_txt=topic_txt)
         system = P.base_system(self.db, g, (
             "You are running a joke investigation like a detective case file. Structure: CASE FILE title, EVIDENCE reviewed (only what you "
             "were given, quote short bits), FINDINGS (2-4 bullets, call out contradictions), SUSPECTS if any (names as written), and a "
@@ -381,6 +382,32 @@ class JarvisAI(BaseCog):
                   + "\n\nLatest chat for context:\n" + "\n".join(recent[-10:]))
         out = await P.gen_text(self.bot, system, prompt, 420, 0.6)
         await self._send(interaction, f"🕵️ Investigation: {topic_txt}", out, GOLD)
+
+    async def full_history_evidence(self, interaction, topic, evidence="", per=8, topic_txt=""):
+        """Full-history upgrade: for each mentioned person, lines from their WHOLE archived history in channels the investigator
+        can read (topic matches + wildest + recent). Never raises."""
+        try:
+            ids = chatctx.mentioned_ids(topic, evidence)[:3]
+            if not ids:
+                return []
+            guild = interaction.guild
+            allowed = await recall.prepare_history(self.bot, guild, interaction.user, prefer=interaction.channel)
+            out = []
+            for uid in ids:
+                mbr = guild.get_member(uid) if hasattr(guild, "get_member") else None
+                if mbr is not None and getattr(mbr, "bot", False):
+                    continue
+                nm = getattr(mbr, "display_name", "someone")
+                hist = recall.get_user_full_history(self.db, guild.id, uid, allowed_channel_ids=allowed, query=topic_txt,
+                                                    limit=per * 2)
+                lines = recall.history_lines(hist, limit=per, per=220)
+                if lines:
+                    out.append(f"{nm}'s whole chat history ({hist['total']} messages across {hist['channels']} channels):")
+                    out += lines
+            return out
+        except Exception as exc:
+            log.info("full history evidence unavailable: %s", type(exc).__name__)
+            return []
 
     def archive_evidence(self, interaction, topic, topic_txt, evidence="", scanned=0, limit=12):
         """Deeper evidence from the persistent archive: chat_log (other channels, days ago, survives restarts) + memories + lore.

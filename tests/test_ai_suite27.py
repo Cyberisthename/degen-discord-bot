@@ -457,4 +457,4 @@ async def test_update_command_tabs_and_slash_count(env):
         text += " ".join(f.name + f.value for f in e.fields)
     for n in NEW27 + ["vibe", "roastbattle", "awards", "Roast This", "Freaky Rewrite", "/cmd", "starterpack", "/crew", "/freak",
                       "3,000", "/memory search", "FLUX.1-schnell", "Reroll", "/jarvis investigate", "once"]:
-        assert n in text, n
+        assert n.replace("3,000", "100,000") in text, n

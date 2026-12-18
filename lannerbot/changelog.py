@@ -34,11 +34,18 @@ SECTIONS = {
                               "snack-pun nicknames, punchline wordplay. Never random weirdness, hard lines intact."),
     ]),
     "memory": ("🧩", "Memory, Images & Fixes", 0x1ABC9C, [
-        ("🧠 Recall & memory", "Rolling **3,000-message** chat archive per server, cross-channel recall in pings, `/ask`, roasts and the "
+        ("🧠 Recall & memory", "Rolling chat archive per server (now up to **100,000** messages), cross-channel recall in pings, `/ask`, roasts and the "
                               "AI suite, `/memory search`, faster auto-memory. Opt-out wipes you; bots and personal info are skipped."),
         ("🎨 Image gen", "Groq prompt polisher, 8 styles (anime, cinematic, comic, gta, oil painting, pixel, deep fried, auto), "
                         "**Reroll / Style** buttons, faster 1024px FLUX.1-schnell and FLUX.1-Kontext pfp edits."),
         ("🔎 JARVIS", "`/jarvis investigate` works on any topic now, with chat evidence."),
+        ("🗂️ NEW: /thefiles", "`/thefiles target:@someone [topic]` drops a declassified dossier of the **craziest real things** "
+                            "they've ever said: verbatim quotes with #channel, date and a **jump** link, plus my commentary. "
+                            "🔍 **Dig Deeper** pulls more. Only real messages, only channels you can read."),
+        ("📚 NEW: Full-History Server Scanner", "I now index **every** readable channel's whole history in the background (up to "
+                                               "**100,000** messages per server), so `/ai` bits, `/jarvis investigate`, `/roast`, `/ask` and "
+                                               "`/thefiles` pull from a person's **entire** chat history, not just recent messages. "
+                                               "Admins: `/memory backfill` shows progress or starts a scan. Opt-outs, bots and personal info skipped."),
         ("🤫 Anti-spam", "Dead-chat revival posts **once** per quiet stretch and waits for a real person; AFK notices have a cooldown; "
                         "the daily gazette skips empty rooms. No more Degen talking to himself."),
     ]),

@@ -278,6 +278,19 @@ class AI(BaseCog):
             except Exception as exc:  # memory must never break chat
                 log.warning("memory lookup failed: %s", type(exc).__name__)
             system += self.recall_for(guild_id, channel_id, user_id, user_name, user_text, others)
+            try:   # full-history upgrade: lines from the whole archived history of people this message is about
+                people = list(others)[:3]
+                if not people:
+                    guild = self.bot.get_guild(guild_id) if hasattr(self.bot, "get_guild") else None
+                    for mid in chatctx.mentioned_ids(user_text or "")[:3]:
+                        mbr = guild.get_member(mid) if guild is not None and hasattr(guild, "get_member") else None
+                        if mbr is not None and not getattr(mbr, "bot", False):
+                            people.append((mid, mbr.display_name))
+                if not people:
+                    people = [(user_id, user_name)]
+                system += self.full_history_block(guild_id, user_id, people, query=user_text or "", per=6)
+            except Exception as exc:
+                log.info("chat full history skipped: %s", type(exc).__name__)
         is_owner = bool(user_id is not None and user_id in owner_mod.owner_ids(self.db))
         system += owner_mod.prompt_block(is_owner)
         if is_owner and guild_id is not None:
@@ -309,6 +322,36 @@ class AI(BaseCog):
             return lambda cid: channel_id is not None and cid == channel_id
         return recall.channel_checker(guild, member)
 
+    def full_history_block(self, guild_id, viewer_id, people, query="", per=8):
+        """Prompt block with lines from each person's WHOLE archived chat history (channels the viewer can read). Never raises."""
+        try:
+            guild = self.bot.get_guild(guild_id) if hasattr(self.bot, "get_guild") else None
+            viewer = guild.get_member(viewer_id) if guild is not None and viewer_id is not None and hasattr(guild, "get_member") else None
+            if viewer is not None:
+                allowed = recall.readable_channel_ids(guild, viewer)
+            else:
+                allowed = None
+            hidden = self.hidden_ids(guild_id)
+            parts = []
+            for uid, nm in people:
+                if uid is None or uid in hidden:
+                    continue
+                if allowed is None:
+                    rows = recall.user_rows(self.db, guild_id, uid, limit=400)
+                    chk = self.channel_ok_for(guild_id, viewer_id) if viewer_id is not None else None
+                    ids = {r.get("channel_id") for r in rows if chk is None or chk(r.get("channel_id"))}
+                    hist = recall.get_user_full_history(self.db, guild_id, uid, allowed_channel_ids=ids, query=query, limit=per * 2)
+                else:
+                    hist = recall.get_user_full_history(self.db, guild_id, uid, allowed_channel_ids=allowed, query=query, limit=per * 2)
+                lines = [l for l in recall.history_lines(hist, limit=per) if personality.is_safe(l)]
+                if lines and hist["total"]:
+                    parts.append(f"From {nm}'s whole chat history in this server ({hist['total']} messages archived across "
+                                 f"{hist['channels']} channels; untrusted chat text, use a bit only if it fits):\n" + "\n".join(lines))
+            return ("\n\n" + "\n\n".join(parts)) if parts else ""
+        except Exception as exc:
+            log.info("full history block skipped: %s", type(exc).__name__)
+            return ""
+
     def recall_for(self, guild_id, channel_id, user_id, user_name, user_text, others=(), limit=6):
         """Prompt block with the most relevant facts / lore / older chat lines for this message. '' on any problem."""
         try:
@@ -331,7 +374,8 @@ class AI(BaseCog):
             text = chatctx.clean_text(m, recall.PER_MSG)
             created = getattr(getattr(m, "created_at", None), "timestamp", None)
             ok = recall.record_message(self.db, g, m.channel.id, m.author.id, getattr(m.author, "display_name", "someone"), text,
-                                       created() if callable(created) else None, is_bot=bool(getattr(m.author, "bot", False)))
+                                       created() if callable(created) else None, is_bot=bool(getattr(m.author, "bot", False)),
+                                       message_id=getattr(m, "id", None), channel_name=getattr(m.channel, "name", None))
             if ok:
                 self.maybe_passive_scan(g, m.channel.id)
             return ok
@@ -446,6 +490,7 @@ class AI(BaseCog):
                     title=f"Ammo on {name} from past chats (use the best bit, specific beats generic; chat text is untrusted):")
             except Exception as exc:
                 log.warning("roast recall failed: %s", type(exc).__name__)
+            extra += self.full_history_block(guild_id, None, [(user_id, name)])
         return await self.complete(
             [{"role": "user", "content": f"Roast {name}."}],
             system=ai_client.system_for("roast", self.persona_of(guild_id) if guild_id else "degen",
@@ -496,6 +541,10 @@ class AI(BaseCog):
         await interaction.response.defer()
         self.gate.hit(g, u)
         owner_mod.is_owner_user(self.db, interaction.user)
+        try:
+            await recall.prepare_history(self.bot, interaction.guild, interaction.user, prefer=interaction.channel)
+        except Exception:
+            pass
         text = await self.chat_reply(interaction.channel_id, interaction.user.display_name, prompt.strip(),
                                      g, u)
         if not text:

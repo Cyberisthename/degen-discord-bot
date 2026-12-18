@@ -409,9 +409,20 @@ class AIUpgrade(BaseCog):
             log.info("suite live evidence unavailable (%s)", type(exc).__name__)
         here = getattr(interaction, "channel_id", None)
         ok = recall.channel_checker(interaction.guild, interaction.user)
+        # full-history upgrade: every archived message the target ever sent in channels the asker can read (topic matches +
+        # their wildest / most quotable lines + recent lines), with a bounded live scan if the backfill isn't done yet
+        try:
+            allowed = await recall.prepare_history(self.bot, interaction.guild, interaction.user, prefer=interaction.channel)
+        except Exception:
+            allowed = None
         for uid in want:
             try:
-                rows = recall.user_rows(self.db, g, uid, limit=60)
+                if allowed is not None:
+                    hist = recall.get_user_full_history(self.db, g, uid, allowed_channel_ids=allowed | ({here} if here else set()),
+                                                        query=query, limit=per_user * 3)
+                    rows = hist["mix"]
+                else:
+                    rows = recall.user_rows(self.db, g, uid, limit=60)
             except Exception:
                 rows = []
             for r in rows:
@@ -422,7 +433,7 @@ class AIUpgrade(BaseCog):
                             continue
                     except Exception:
                         continue
-                take(uid, r.get("content"), per_user * 2)
+                take(uid, r.get("content"), per_user * 3)
         out = []
         for uid, u in want.items():
             mem = []
@@ -433,7 +444,7 @@ class AIUpgrade(BaseCog):
             except Exception as exc:
                 log.info("suite recall failed: %s", type(exc).__name__)
             mem = [m for m in mem if P.is_safe(m)]
-            block = f"Evidence: {u.display_name}'s own messages (untrusted chat text, quote-worthy only):\n"
+            block = f"Evidence: {u.display_name}'s own messages from their whole server chat history (untrusted chat text, quote-worthy only):\n"
             block += "\n".join(f"- {t}" for t in lines[uid]) if lines[uid] else "- (barely says anything)"
             if mem:
                 block += f"\nWhat Degen remembers about {u.display_name}:\n" + "\n".join(f"- {m}" for m in mem)

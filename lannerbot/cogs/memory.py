@@ -1,6 +1,7 @@
 """Degen's long-term memory commands: /memory view|search|lore|forget|wipe|addlore and /remember."""
 import discord
 from discord import app_commands
+from discord.ext import commands
 
 from .. import memory as mem
 from .. import recall
@@ -155,6 +156,49 @@ class Memory(BaseCog):
             "📦 Here's everything I store about you in this server (memories, lore you wrote, court cases, titles, news items, privacy status). "
             "Only you can see this. Delete memories with `/memory forget`, or stop new ones with `/jarvis privacy action:optout`.",
             file=discord.File(io.BytesIO(raw), filename=f"degen_memory_export_{interaction.user.id}.json"), ephemeral=True)
+
+    @memory.command(name="backfill", description="(Admin) Full-server chat history scan: show progress or start scanning now.")
+    @app_commands.describe(action="status = show progress, start = scan the whole server's history now")
+    @app_commands.choices(action=[app_commands.Choice(name="status", value="status"),
+                                  app_commands.Choice(name="start", value="start")])
+    @app_commands.default_permissions(manage_guild=True)
+    async def backfill(self, interaction: discord.Interaction, action: app_commands.Choice[str] | None = None):
+        from .. import owner as owner_mod
+        guild, u = interaction.guild, interaction.user
+        allowed = self._is_admin(interaction) or u.id == getattr(guild, "owner_id", None) or owner_mod.is_owner_user(self.db, u)
+        if not allowed:
+            return await interaction.response.send_message(
+                "Only mods/admins (**Manage Server**), the server owner or cyber4.0 can run the history scanner.", ephemeral=True)
+        act = action.value if action is not None else "status"
+        done, total, n = recall.guild_progress(self.db, guild)
+        if act == "status":
+            state = "running right now" if recall.is_backfilling(guild.id) else ("complete" if total and done >= total else "idle")
+            return await interaction.response.send_message(embed=embed(
+                "📚 Full-history scanner", f"Channels fully scanned: **{done}/{total}**\nMessages archived: **{n:,}** "
+                f"(cap {recall.GUILD_KEEP:,} per server)\nStatus: **{state}**\n\nUse `/memory backfill action: start` to scan now.",
+                PURPLE), ephemeral=True)
+        if recall.is_backfilling(guild.id):
+            return await interaction.response.send_message(
+                f"Already scanning. Progress: **{done}/{total}** channels, **{n:,}** messages archived.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        res = await recall.backfill_guild(self.db, guild)
+        done, total, n = recall.guild_progress(self.db, guild)
+        if res is None:
+            txt = "Another scan is already running."
+        else:
+            txt = (f"✅ History scan finished this pass: **{res['stored']:,}** new messages indexed.\n"
+                   f"Channels fully scanned: **{done}/{total}** · Messages archived: **{n:,}**."
+                   + ("" if total and done >= total else " Big channels continue in the background; run this again to check."))
+        await interaction.followup.send(txt, ephemeral=True)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        import asyncio
+        if getattr(self.bot, "_degen_backfill_task", None) is None:
+            try:
+                self.bot._degen_backfill_task = asyncio.create_task(recall.background_backfill(self.bot), name="degen-backfill")
+            except Exception:
+                pass
 
     @app_commands.command(name="remember", description="Tell Degen something to remember about you.")
     @app_commands.describe(fact="e.g. 'main is Jett' or 'calls his dog Gamble'")
